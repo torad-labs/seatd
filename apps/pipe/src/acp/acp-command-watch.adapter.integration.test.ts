@@ -29,6 +29,7 @@ import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 /** A stop given this long answers what it sees at once. */
 const AT_ONCE_MS = 20;
 /** A stop given this long sees whatever the test makes happen while it waits. */
@@ -110,7 +111,7 @@ function stopsOf(scene: Scene, observeMs: number, lines: string[] = []): Witness
 }
 
 test("a command whose shell has exited and is not yet reaped is not called over, however often it is asked, and is once the system has reaped it", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const { witness } = scene;
     const callId = "call-unreaped";
     const command = await announcedCommand(witness, commandCall(callId, "echo ready"));
@@ -156,7 +157,7 @@ test("a job whose shell exited leaving a process running is answered for while t
   const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-stop-left-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   try {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       // What the shell leaves behind runs only as long as the test's own file exists: the test ends it by that alone.
       const keep = `${folder}/keep`;
       await Bun.write(keep, "");
@@ -189,7 +190,7 @@ test("a job whose last process has exited and is not yet reaped is not called ru
   const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-stop-exited-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   try {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       const keep = `${folder}/keep`;
       await Bun.write(keep, "");
       const command = `perl -e '${LEAVES_AN_EXITED_MEMBER}' ${keep}; echo ready`;

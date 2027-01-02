@@ -27,7 +27,6 @@ interface Controller {
   bindSubprograms(subprograms: SubprogramRuntime): void;
   restore(): void;
   submit(command: Command): Promise<unknown> | undefined;
-  deliverKeyed(command: Command, onCommitted: () => void): Promise<void>;
   wake(id: string): void;
   /** Finishes the failed cleanup of a settled run. Answers what still holds it, or nothing once it holds nothing. */
   recoverHeld: HeldRecovery["recover"];

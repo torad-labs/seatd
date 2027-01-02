@@ -1,7 +1,7 @@
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 
 /*
- * A Desktop `stop_task` of a subagent whose `agy` conversation is not known yet.
+ * A Desktop `stop_task` of a subagent whose `agy` conversation is not known yet (`acp-session-stop.service.ts`).
  * `agy` names the conversation a moment after the spawn, so the stop waits for the name, and is made the moment the
  * name comes to a subagent still running. Once nothing looks for the name any more, or a transcript that only looks
  * like the subagent's was found, the stop is answered as still to be made (`tell`) and is kept: `agy` may name the

@@ -773,7 +773,7 @@ Never rely on an ephemeral working directory for security; ephemeral seats still
 
 | Need | Mechanism | Key properties |
 | --- | --- | --- |
-| Run untrusted native binaries, Python tests, compilers, or student patches | **OS confinement (`isolate`)** on capability endpoints (`packages/host/src/`) | Linux `bwrap` (`tmpfs` root + disposable workspace) and macOS `sandbox-exec` (Seatbelt deny rules); fail-closed preflight; started through [`seatd-pipe --no-seat`](cli-reference.md#a-program-its-starter-runs-for-itself), which records it; automatic exclusion of `.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `.seatd-pipes`, `Library/Keychains` plus `deniedPaths`; optional single-turn `SEATD_BROKER_FD` Unix socketpair severed on turn retirement; `attempt-leases` workspace `reset` / `quarantined` checks. |
+| Run untrusted native binaries, Python tests, compilers, or student patches | **OS confinement (`isolate`)** on capability endpoints (`packages/host/src/`) | Linux `bwrap` (`tmpfs` root + disposable workspace) and macOS `sandbox-exec` (Seatbelt deny rules); fail-closed preflight; automatic exclusion of `.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `Library/Keychains` plus `deniedPaths`; optional single-turn `SEATD_BROKER_FD` Unix socketpair severed on turn retirement; `attempt-leases` workspace `reset` / `quarantined` checks. |
 | Ship a tiny, portable, deterministic byte transform inside the plan itself | **Core WebAssembly (`confinedEndpoint`)** (`apps/programs/src/`) | Pinned 1–32 KiB WASM module by digest; single 64 KiB page (`seatd.memory`), exports only `transform(i32) -> i32`, ≤ 4096 UTF-8 bytes in/out, single-use VM with zero WASI/filesystem/network imports. |
 
 ---
@@ -889,7 +889,7 @@ Every source file under `apps/*/src/` and structured feature directories names i
 
 - **Declarative CLI knowledge (`default-profiles.json` / `<root>/harness-profiles.json`):** Busy patterns, dialog prompts, session-resume flags, transcript paths, and model-switch routes belong in JSON profile data (`docs/harness-profiles.md`), reloadable on `SIGHUP`, with zero code changes.
 - **Built-in protocol drivers (`apps/pipe/src/`):**
-  - `apps/pipe/src/drivers/agy/` runs AGY on a terminal the pipe holds. It keeps no session of its own: read [rules.md](../rules.md) before changing it, and run `bun run check:agy-use-cases` against the real `agy` after. `apps/pipe/src/acp/` is a folder name, not the protocol: it holds what the Codex bridge and the terminal share.
+  - `apps/pipe/src/acp/` (`agy` and general ACP translators) is verified by the 5,000-case `fast-check` state-space property suite (`acp-session-model.service.test.ts`, `acp-turn-background-model.service.test.ts`, `acp-agent-surface.service.test.ts`). Use the injected `turnTimer` port (never raw `setTimeout` / `Bun.sleep`) for session waits, and record trace events before sending across edges.
   - `apps/pipe/src/codex/` routes events and ends turns through its single-owner tables (`codex-events-by-table`, `codex-turn-ends-in-one-place`).
 
 ### 6.5 Adding a daemon verb and CLI command on wire protocol 1

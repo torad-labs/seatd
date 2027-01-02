@@ -15,7 +15,7 @@ const BUILD_LINE = new RegExp(
   `^${pipeManifest.version.replaceAll(".", "\\.")} \\((no commit|[0-9a-f]{7,40}( with uncommitted changes)?), Bun ${Bun.version.replaceAll(".", "\\.")}, build [0-9a-f]{12}\\)$`,
   "u",
 );
-const BUILD_TIMEOUT_MS = 240_000;
+const BUILD_TIMEOUT_MS = 120_000;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 

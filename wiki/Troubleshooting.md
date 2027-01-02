@@ -50,7 +50,7 @@ root (for example with a legacy `~/.torad` or `XDG_STATE_HOME`). Log lines are J
 ```
 
 A check that depends on a failed one is **skipped** (`○`), not failed: fix the first ✗. Exit code is 0 when all pass,
-4 otherwise. A `seatd-pipe` installed beside `seatd` adds its `pipe-builds` line after these and counts it in the last
+4 otherwise. A `seatd-pipe` installed beside `seatd` adds its agent check lines after these and counts them in the last
 line. `seatd --json doctor` puts the checks at `.result.checks[]`; each has `name`, `status`, and
 `detail`. A failed check makes the envelope `ok:false` with `error:"DOCTOR_FAILED"` (and exit 4).
 

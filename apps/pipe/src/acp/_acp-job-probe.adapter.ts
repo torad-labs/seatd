@@ -1,6 +1,6 @@
 import { isEndedState, signalOwnGroup } from "@seatd/host/_own-group";
 import { codeOf } from "@seatd/protocol/thrown-error";
-import { type End, own } from "./_acp-owned-processes.ts";
+import { type End, endOwned, own } from "./_acp-owned-processes.ts";
 
 /*
  * What the operating system says of the shell jobs a product test started, and their end. Nothing here reads a
@@ -17,6 +17,7 @@ const NO_SUCH_PROCESS = "ESRCH";
 const SPACES = /\s+/u;
 const SETTLE_MS = 5000;
 const SETTLE_STEP_MS = 20;
+const OUTLAST_STEP_MS = 100;
 
 interface ProcessRow {
   readonly pid: number;
@@ -68,6 +69,35 @@ function isGroupAlive(pgid: number): boolean {
   return liveMembersOf(pgid).length > 0;
 }
 
+function isPidAlive(pid: number): boolean {
+  return processTable().some((row) => row.pid === pid && isLive(row));
+}
+
+/** Which of `pids` the table lists now as running. */
+function runningAmong(pids: readonly number[]): readonly number[] {
+  const table = processTable();
+  return pids.filter((pid) => table.some((row) => row.pid === pid && isLive(row)));
+}
+
+/**
+ * Which of `pids` still run once `boundMs` has passed since this was asked; none, as soon as none does. The
+ * processes are only looked at, never signalled.
+ */
+async function outlasting(pids: readonly number[], boundMs: number): Promise<readonly number[]> {
+  const deadline = Date.now() + boundMs;
+  let left = runningAmong(pids);
+  while (left.length > 0 && Date.now() < deadline) {
+    await Bun.sleep(OUTLAST_STEP_MS);
+    left = runningAmong(pids);
+  }
+  return left;
+}
+
+/** The group `pid` is in now, or none when the table does not list it. */
+function groupOf(pid: number): number | undefined {
+  return processTable().find((row) => row.pid === pid)?.pgid;
+}
+
 /** Whether a member of the group still runs a command line naming `mark`, the tree of the test that started it. */
 function isOwnGroup(pgid: number, mark: string): boolean {
   const listed = Bun.spawnSync(["ps", "-A", "-o", "pgid=,args="], { stdout: "pipe", stderr: "pipe" });
@@ -111,4 +141,37 @@ function ownGroup(pgid: number, mark: string): End {
   });
 }
 
-export { isAbsentBySignal, isGroupAlive, liveMembersOf, ownGroup };
+/** Every registered group that still has a live member running the test's own command. */
+function survivorsOf(): readonly number[] {
+  return [...started]
+    .filter(([pgid, mark]) => isGroupAlive(pgid) && isOwnGroup(pgid, mark))
+    .map(([pgid]) => pgid);
+}
+
+/**
+ * The groups left running once every end has run, for the suite's last look. A group killed a moment ago may still
+ * be listed until the system has taken it down, so the look is repeated for a bounded while before it is believed.
+ */
+async function leftBehind(): Promise<readonly number[]> {
+  const deadline = Date.now() + SETTLE_MS;
+  let left = survivorsOf();
+  while (left.length > 0 && Date.now() < deadline) {
+    await Bun.sleep(SETTLE_STEP_MS);
+    left = survivorsOf();
+  }
+  return left;
+}
+
+/**
+ * A test file's last act (`afterAll`): ends what a test that never reached its `finally` left, then fails the file
+ * when a launcher, translator, `agy` or job any test started is still running.
+ */
+async function endSuite(): Promise<void> {
+  endOwned();
+  const left = await leftBehind();
+  if (left.length > 0) {
+    throw new Error(`the tests left process groups running: ${left.join(", ")}`);
+  }
+}
+
+export { endSuite, groupOf, isAbsentBySignal, isGroupAlive, isPidAlive, liveMembersOf, outlasting, ownGroup };

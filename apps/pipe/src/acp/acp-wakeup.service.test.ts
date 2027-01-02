@@ -1,0 +1,60 @@
+import { expect, test } from "bun:test";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+
+const LIVE_USED = 45_000;
+const FAST_IDLE_MS = 25;
+
+test("what agy says between turns is a turn of its own on Desktop, and the context size it tells is taken", async () => {
+  const agy = createFakeAgy((method) => {
+    if (method === "open") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "prompt") {
+      return { kind: "result", result: { stopReason: "end_turn" } };
+    }
+    return { kind: "result", result: {} };
+  });
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy,
+    unsolicitedIdleMs: FAST_IDLE_MS,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+
+  agy.emit(updateOf({ sessionUpdate: "usage_update", used: LIVE_USED }));
+  agy.emit(
+    updateOf({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Scheduled timer fired." },
+    }),
+  );
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+
+  stdin.push(controlLine("ctx-1", { subtype: "get_context_usage" }));
+  await waitUntil(() => findControlReply(harness.emitted, "ctx-1") !== undefined);
+  stdin.end();
+  await running;
+
+  const stateChanges = harness.emitted
+    .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
+    .map((line) => stringField(line, "state"));
+  expect(stateChanges).toEqual(["running", "idle"]);
+  const assistant = harness.emitted.find((line): line is JsonRecord => line.type === "assistant");
+  expect(JSON.stringify(assistant)).toContain("Scheduled timer fired.");
+  const ctxBody = recordField(
+    recordField(findControlReply(harness.emitted, "ctx-1"), "response"),
+    "response",
+  );
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(result?.seatd_context_tokens).toBe(LIVE_USED);
+  expect(result).not.toHaveProperty("seatd_usage_source");
+  expect(ctxBody?.totalTokens).toBe(LIVE_USED);
+});

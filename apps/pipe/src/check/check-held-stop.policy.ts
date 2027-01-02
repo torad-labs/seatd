@@ -1,0 +1,116 @@
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { echoesOf, firstSeen, isRuleRecord } from "./check-events.policy.ts";
+import { type Judging, onceMeasure, sentOf, unanswered } from "./check-measure.policy.ts";
+import { oneResult } from "./check-one-result.policy.ts";
+import type { Measure } from "./check-result.types.ts";
+import { stepsOf } from "./check-steps.policy.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
+
+/*
+ * Two messages the person sends while the agent thinks, given to it at once, and a Stop before it reads them. A Stop
+ * ends the agent's process, and what it had not read with it, so the translator gives both again as one message. What
+ * is judged is what the person sees come of them, by count and never by time:
+ * - each message's command, which holds its marker, was started by the agent exactly once;
+ * - Desktop was shown each message as taken in (its echo) exactly once;
+ * - the turn they make has one result, naming the first of them, not an error, and Desktop was shown the agent's
+ *   answer in it: text it streamed after the result before (a result carries no text of its own).
+ * Counts are taken over the whole run, so a command the agent ran twice, or an echo shown twice, is seen however late.
+ * A Stop the agent had read the messages before asks nothing.
+ *
+ * The same is asked of one message held as the agent ends, killed as a person's kill ends it (`exitHolding`): the
+ * translator starts the agent again on the conversation and gives it the message again, and what is judged is the same:
+ * the message run once and shown once, and one result for it. An agent that read the message before it ended asks
+ * nothing.
+ */
+
+const RESULT = "one result for the held messages";
+const EXIT_RESULT = "one result for the held message";
+const NOUN = "held message";
+
+function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[] {
+  const { timeline } = judging;
+  const commands = stepsOf(timeline).filter((step) => step.title.includes(message.marker));
+  return [
+    onceMeasure(`${message.label}'s command started`, commands.length),
+    onceMeasure(`${message.label} shown to Desktop as taken in`, echoesOf(timeline, message).length),
+  ];
+}
+
+/** When the check, as Desktop, sent Stop after `after`. */
+function stopSentAt(timeline: readonly Observation[], after: number): number | undefined {
+  return firstSeen(timeline, {
+    source: "desktopIn",
+    after,
+    where: (record: JsonRecord): boolean =>
+      record.type === "control_request" &&
+      stringField(recordField(record, "request"), "subtype") === "interrupt",
+  })?.at;
+}
+
+/** Whether the agent read either held message before the Stop, when the Stop held nothing unread. */
+function isReadBeforeStop(judging: Judging, held: readonly SentMessage[], stopAt: number): boolean {
+  return held.some((message) =>
+    judging.timeline.some(
+      (seen) =>
+        seen.source === "transcript" &&
+        seen.at < stopAt &&
+        isRuleRecord(seen.record, judging.check.read, message.marker),
+    ),
+  );
+}
+
+/** When the agent, started again after `after`, opened its pipe: only once the one before has ended. */
+function restartAt(timeline: readonly Observation[], after: number): number | undefined {
+  return firstSeen(timeline, {
+    source: "fromAgent",
+    after,
+    where: (record: JsonRecord): boolean => record.event === "init",
+  })?.at;
+}
+
+/** The message held as the agent ended: run once and shown once, and one result for it. */
+function exitHoldingMeasures(judging: Judging): readonly Measure[] {
+  const { steered, stopped } = judging.run;
+  const sent = sentOf(judging.timeline, steered);
+  if (steered === undefined || sent === undefined) {
+    return [unanswered(EXIT_RESULT, { boundMs: 0, note: stopped ?? "the held message was never sent" })];
+  }
+  const endedBy = restartAt(judging.timeline, sent);
+  if (endedBy === undefined) {
+    return [unanswered(EXIT_RESULT, { boundMs: 0, note: stopped ?? "the agent was never started again" })];
+  }
+  if (isReadBeforeStop(judging, [steered], endedBy)) {
+    const note = "the agent read the held message before it ended, so nothing was held";
+    return [unanswered(EXIT_RESULT, { boundMs: 0, note })];
+  }
+  return [
+    ...heldMeasures(judging, steered),
+    oneResult(judging, { name: EXIT_RESULT, noun: NOUN, messages: [steered] }),
+  ];
+}
+
+/** The two messages held at a Stop: each run once and shown once, and one result for both. */
+function heldAtStopMeasures(judging: Judging): readonly Measure[] {
+  const { steered, later, stopped } = judging.run;
+  const sent = sentOf(judging.timeline, steered);
+  if (steered === undefined || later === undefined || sent === undefined) {
+    const note = stopped ?? "the held messages were never sent";
+    return [unanswered(RESULT, { boundMs: 0, note })];
+  }
+  const stopAt = stopSentAt(judging.timeline, sent);
+  if (stopAt === undefined) {
+    return [unanswered(RESULT, { boundMs: 0, note: stopped ?? "Stop was never sent" })];
+  }
+  if (isReadBeforeStop(judging, [steered, later], stopAt)) {
+    const note = "the agent read a held message before the Stop, so nothing was held at it";
+    return [unanswered(RESULT, { boundMs: 0, note })];
+  }
+  return [
+    ...heldMeasures(judging, steered),
+    ...heldMeasures(judging, later),
+    oneResult(judging, { name: RESULT, noun: NOUN, messages: [steered, later] }),
+  ];
+}
+
+export { exitHoldingMeasures, heldAtStopMeasures };

@@ -13,14 +13,7 @@ import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { forwardToStdout, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
-import type {
-  ChildExit,
-  PipeChild,
-  PipeHost,
-  PipeLaunchDeps,
-  ProgramPlace,
-  StartMark,
-} from "./pipe-run.types.ts";
+import type { ChildExit, PipeChild, PipeHost, PipeLaunchDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
@@ -127,17 +120,15 @@ function childOf(
   };
 }
 
-/** A path's absolute form against the folder, and a bare name's place on `path`, or else on the launcher's PATH. */
-function resolveCommand(command: string, cwd: string, path?: string): string | undefined {
+/** A path's absolute form against the folder, and a bare name's place on the launcher's PATH. */
+function resolveCommand(command: string, cwd: string): string | undefined {
   if (command.startsWith("/")) {
     return command;
   }
   if (command.includes("/")) {
     return `${cwd}/${command}`;
   }
-  return (
-    Bun.which(command, { cwd, ...(path !== undefined && Object.fromEntries([["PATH", path]])) }) ?? undefined
-  );
+  return Bun.which(command, { cwd }) ?? undefined;
 }
 
 /** The folders seatd takes the scope's own programs from, never the caller's PATH, where another `flock` may be. */
@@ -203,15 +194,13 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     now: (): number => Date.now(),
     timer: SYSTEM_TIMER,
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
-    resolve: (command: string, place?: ProgramPlace) =>
-      resolveCommand(command, place?.cwd ?? cwd, place?.path),
+    resolve: (command: string) => resolveCommand(command, cwd),
     nameFor: (input: UnnamedSeat) => freeSeatNameIn(cwd, input),
     guardStops: (): void => guardStops((signal) => signalExitOf(host.signals, signal)),
     onSignal: forwardSignals,
     membershipOf: (scope: string, pid: number) => host.membershipOf(scope, pid),
     signals: host.signals,
     processes: host.processes,
-    ownGroup: host.ownGroup,
     openProcessEvents: (root: string | undefined) =>
       processEventsOf(host, { connect: () => bindings.connectToDaemon({ env, rootFlag: root }), err }),
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),

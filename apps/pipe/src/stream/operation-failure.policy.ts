@@ -27,6 +27,7 @@ const failureSources: Readonly<Record<Reason, string>> = {
   unverified: "translation_gap",
   [wireNames.separateInterface]: "transport_gap",
   unsupported: "translation_gap",
+  isolated: "isolated",
   invalid: "malformed",
   expired: "expired_address",
   unavailable: "missing_evidence",

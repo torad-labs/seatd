@@ -1,7 +1,6 @@
 // The single-file build: compiles the daemon, the terminal holder and the CLIs with `bun build --compile` into one
 // folder, dist/ unless `--out <folder>` names another, and puts the screen engine's library beside them, which is
-// where a compiled daemon looks for it (rio-screen-library.ts), with the host's service files from packaging/. On a Mac
-// the pipe's window recorder goes beside the pipe (window-recorder.ts). Program
+// where a compiled daemon looks for it (rio-screen-library.ts), with the host's service files from packaging/. Program
 // names after the options build those alone. With --archive only this build's artifacts are packed.
 // The library is built first when missing or stale. Everything is compiled into a staging folder, then renamed into
 // place, so a daemon running from the output folder keeps the files it has open: a rename gives the folder a new
@@ -19,7 +18,6 @@ import { buildIdentityDefines } from "./build-identity.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
 import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
-import { buildWindowRecorder, hostArch, type MacArch, RECORDER_NAME } from "./window-recorder.ts";
 
 const WEB_APP_DIR = Bun.fileURLToPath(new URL("../apps/web/", import.meta.url));
 
@@ -34,8 +32,7 @@ const DAEMON_ENTRY = "apps/daemon/src/main.ts";
 /** The terminal holder is started by its own unit, seatd-holder.service, and has no bin either. */
 const HOLDER_NAME = "seatd-holder";
 const HOLDER_ENTRY = "apps/holder/src/main.ts";
-const NO_SCREEN_LIBRARY = new Set(["seatd-workflows"]);
-const PIPE_NAME = "seatd-pipe";
+const NO_SCREEN_LIBRARY = new Set(["seatd-pipe", "seatd-workflows"]);
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
 const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
@@ -139,7 +136,7 @@ const stageLibrary = async (
   stage: string,
   { built, target }: BuildRequest,
 ): Promise<string[] | undefined> => {
-  // The coordinator alone never opens the screen engine.
+  // Neither the standalone pipe nor the coordinator opens the screen engine.
   if (built.every(({ name }) => NO_SCREEN_LIBRARY.has(name))) {
     return [];
   }
@@ -152,24 +149,6 @@ const stageLibrary = async (
   }
   await Bun.write(`${stage}/${LIBRARY_FILE_NAME}`, Bun.file(library));
   return [LIBRARY_FILE_NAME];
-};
-
-/** The recorder the pipe shows windows with, which macOS alone has. */
-const stageRecorder = async (
-  stage: string,
-  { built, target }: BuildRequest,
-): Promise<string[] | undefined> => {
-  if (process.platform !== "darwin" || built.every(({ name }) => name !== PIPE_NAME)) {
-    return [];
-  }
-  let arch: MacArch = hostArch();
-  if (target === INTEL_MAC_BUN_TARGET) {
-    arch = "x86_64";
-  }
-  if (!(await buildWindowRecorder(stage, arch))) {
-    return undefined;
-  }
-  return [RECORDER_NAME];
 };
 
 const linkIntoStage = async (stage: string, name: string, targetName: string): Promise<boolean> => {
@@ -220,8 +199,7 @@ const build = async (request: BuildRequest): Promise<boolean> => {
   const stage = `${out}/.stage-${crypto.randomUUID()}`;
   try {
     const libraries = await stageLibrary(stage, request);
-    const recorders = await stageRecorder(stage, request);
-    if (libraries === undefined || recorders === undefined) {
+    if (libraries === undefined) {
       return false;
     }
     const services = await serviceFileNames();
@@ -233,7 +211,7 @@ const build = async (request: BuildRequest): Promise<boolean> => {
       return false;
     }
     // The library first, so an executable that starts never finds an older library than the one it was built with.
-    const supportFiles = [...libraries, ...recorders, ...services].map((name) => `${stage}/${name}`);
+    const supportFiles = [...libraries, ...services].map((name) => `${stage}/${name}`);
     if (!(supportFiles.length === 0 || (await moveInto(out, supportFiles)))) {
       return false;
     }
@@ -249,8 +227,7 @@ const build = async (request: BuildRequest): Promise<boolean> => {
     if (!(remaining.length === 0 || (await moveInto(out, remaining)))) {
       return false;
     }
-    const programs = built.map((executable) => executable.name);
-    for (const name of [...libraries, ...recorders, ...programs, ...services]) {
+    for (const name of [...libraries, ...built.map((executable) => executable.name), ...services]) {
       console.log(`${out}/${name}  ${Bun.file(`${out}/${name}`).size} bytes`);
     }
     return true;

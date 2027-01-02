@@ -1,4 +1,4 @@
-// Runs the product check, a chat of Claude Desktop's on AGY's terminal, against built `seatd-pipe` programs, for the release workflow
+// Runs the Desktop Stop and Gemini delivery product check against built `seatd-pipe` programs, for the release workflow
 // (`.github/workflows/release.yml`): `bun scripts/product-check.ts <label>=<seatd-pipe> [<label>=<seatd-pipe> ...]`.
 // Each argument is one form the launcher ships in, by a label and the path of its unpacked `seatd-pipe`; a release
 // names two, its slim archive's own file and its full archive's symlink to the multi-call `seatd`. Every form gets
@@ -49,7 +49,8 @@ async function checkForm(form: ProductForm, missingFiles: readonly string[]): Pr
   console.log(`product check [${form.label}]: running against ${form.launcher}`);
   const folder = Bun.env.RUNNER_TEMP ?? Bun.env.TMPDIR ?? "/tmp";
   const report = `${folder}/seatd-product-check-${form.label}-${crypto.randomUUID()}.xml`;
-  // Rosetta translates each child, and every scenario starts several.
+  // Rosetta translates each child. Running all sixteen transport scenarios
+  // together starved even the process monitor on the Intel archive runner.
   const concurrency: string[] = [];
   if (process.platform === "darwin") {
     concurrency.push("--max-concurrency=3");
@@ -84,7 +85,8 @@ async function checkForm(form: ProductForm, missingFiles: readonly string[]): Pr
   return { form, totals: productRunTotals(text), faults };
 }
 
-// The scenarios already run concurrently inside a form, so only one form runs at a time.
+// The Stop scenarios already run concurrently inside a form. Two sets on the same Rosetta
+// host can exhaust a real Stop deadline. Keep the deadline and run only one form at a time.
 async function checkForms(
   forms: readonly ProductForm[],
   missingFiles: readonly string[],

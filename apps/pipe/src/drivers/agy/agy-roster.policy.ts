@@ -2,8 +2,8 @@ import type { AgyModelEntry, AgyRoster } from "../../acp/acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW, isKeptClaudeModel } from "../../acp/acp-args.policy.ts";
 
 /*
- * The models `agy models` lists, one `<model>-<effort><TAB><name> (<Effort>)` a line: each model once, with its
- * efforts.
+ * The models `agy models` lists, one `<model>-<effort><TAB><name> (<Effort>)` a line, as Desktop's picker has them:
+ * each model once, with its efforts. A Claude model is left out: Desktop runs those itself.
  */
 
 const MODEL_LINE = /^(?<id>[\w.-]+)\t(?<label>.+)$/u;
@@ -14,7 +14,7 @@ function agyRosterOf(listed: string): AgyRoster {
   const models = new Map<string, AgyModelEntry & { readonly efforts: string[] }>();
   for (const line of listed.split("\n")) {
     const { id, label } = MODEL_LINE.exec(line.trimEnd())?.groups ?? {};
-    if (id !== undefined && label !== undefined) {
+    if (id !== undefined && label !== undefined && !isKeptClaudeModel(id)) {
       const effort = EFFORT_OF_ID.exec(id)?.groups?.effort;
       if (effort === undefined) {
         models.set(id, { id, label, efforts: [], defaultEffort: undefined });
@@ -34,9 +34,4 @@ function agyRosterOf(listed: string): AgyRoster {
   return { models: [...models.values()], contextWindow: DEFAULT_CONTEXT_WINDOW };
 }
 
-/** The models Desktop's picker has of AGY's. A Claude model is left out: Desktop runs those itself. */
-function pickerRosterOf(roster: AgyRoster): AgyRoster {
-  return { ...roster, models: roster.models.filter(({ id }) => !isKeptClaudeModel(id)) };
-}
-
-export { agyRosterOf, pickerRosterOf };
+export { agyRosterOf };

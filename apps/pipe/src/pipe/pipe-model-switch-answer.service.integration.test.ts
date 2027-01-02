@@ -6,15 +6,17 @@ import {
   type AnswerScene,
   answersTo,
   echoOf,
+  FORKED_ID,
+  modelOf,
   NEXT,
   NEXT_WORDS,
+  NOT_OFFERED,
   onClaudeSession,
   resultFor,
   resultsFor,
   TO_ARGON,
   TO_GEMINI,
 } from "./_pipe-switch-answer-scene.ts";
-import { FORKED_ID, modelOf, NOT_OFFERED } from "./_pipe-switch-bridge.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*

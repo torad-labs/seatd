@@ -210,20 +210,19 @@ async function deliverLoopWake(
   }
   options.signal.throwIfAborted();
   const summaryFields = summaryForLoop(ctx, record);
-  await ctx.managed.deliverKeyed(
-    {
-      id: record.parent,
-      action: "keyed",
-      keyed: {
-        scope: record.wakeScope,
-        key: record.wakeKey,
-        event: record.wakeEvent,
-        eventId: `loop:${record.child}`,
-        payload: { ...summaryFields, wakeKey: record.wakeKey },
-      },
+  await ctx.managed.submit({
+    id: record.parent,
+    action: "keyed",
+    keyed: {
+      scope: record.wakeScope,
+      key: record.wakeKey,
+      event: record.wakeEvent,
+      eventId: `loop:${record.child}`,
+      payload: { ...summaryFields, wakeKey: record.wakeKey },
     },
-    () => ctx.loops.clearWakePending(record.child),
-  );
+  });
+  options.signal.throwIfAborted();
+  ctx.loops.clearWakePending(record.child);
 }
 
 export type { LoopTreeContext };

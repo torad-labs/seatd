@@ -4,7 +4,7 @@ import { isJsonRecord, parseJsonRecordLine, recordField } from "./acp-json.polic
 import { ancestorDirsOf } from "./acp-skill-roots.policy.ts";
 
 const GIT_MARKER = ".git";
-const MAX_TRUST_FILE_BYTES = 67_108_864;
+const MAX_TRUST_FILE_BYTES = 8_388_608;
 const TRAILING_SLASHES = /\/+$/u;
 
 interface WorkspaceTrustInput {

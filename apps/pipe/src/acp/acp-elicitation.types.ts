@@ -53,12 +53,36 @@ interface AnsweredQuestionSummary {
   readonly note: string | undefined;
 }
 
+interface PendingElicitation {
+  readonly kind: "elicitation";
+  readonly plan: ElicitationPlan;
+  /** The batch its card asks, and which of the plan's it is. */
+  readonly batch: ElicitationBatch;
+  readonly batchIndex: number;
+  readonly batchToolUseId: string;
+  /** The id its card was drawn with, which Desktop is asked by. */
+  readonly toolUseId: string;
+  readonly summaries: readonly AnsweredQuestionSummary[];
+}
+
+/** A question of the translator's own, about what the person asked of it (`acp-own-question.service.ts`). */
+interface PendingOwnQuestion {
+  readonly isPersistent?: boolean | undefined;
+  readonly kind: "own_question";
+  readonly batch: ElicitationBatch;
+  readonly toolUseId: string;
+  /** What the person chose or wrote; nothing when the question was closed without an answer. */
+  resolve(answer: string | undefined): void;
+}
+
 export type {
   AnsweredQuestionSummary,
   ElicitationBatch,
   ElicitationPlan,
   NormalizedChoice,
   NormalizedQuestion,
+  PendingElicitation,
+  PendingOwnQuestion,
   RawChoiceSpec,
   RawQuestionSpec,
 };

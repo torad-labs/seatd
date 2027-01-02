@@ -28,19 +28,20 @@ import type {
   Controller,
   Host,
 } from "./run-host.types.ts";
+import { captureObservation, resumeInput } from "./run-input.ts";
 import {
-  captureObservation,
-  deliverBackgroundKeyed,
-  finishLifetime,
-  recordRunFailure,
-  resumeInput,
-} from "./run-input.ts";
-import { currentRow, isMultiCap, recoverDrainingLeases, type SettlementContext } from "./run-settlement.ts";
+  currentRow,
+  isMultiCap,
+  recoverDrainingLeases,
+  type SettlementContext,
+  settleRun,
+} from "./run-settlement.ts";
 import { driveSingle } from "./run-single.ts";
 import {
   activeDeadline,
   createCoordinatorRestorer,
   isReadablePendingRun,
+  recordRunFailure,
   registerAbortCleanup,
   scheduleDeadline,
   startRenewal,
@@ -52,7 +53,6 @@ interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   recovering: Set<string>;
   holds: Holds;
-  finishRestore(id: string): void;
   wake(id: string): void;
   scheduleWake(id: string, when: number): void;
   waitDeferredRetirement(id: string, signal: AbortSignal): Promise<void>;
@@ -62,6 +62,28 @@ interface Context extends SettlementContext {
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
+}
+
+async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
+  if (ctx.host.signal.aborted) {
+    return;
+  }
+  const { run: id, plan } = row;
+  try {
+    await settleRun(ctx, row, deadline);
+  } finally {
+    if (ctx.rows.read(id)?.settled) {
+      clearInterval(ctx.renewals.get(id));
+      ctx.renewals.delete(id);
+    }
+  }
+  const latest = currentRow(ctx, id);
+  if (!latest.settled && latest.live) {
+    const { cut } = ctx.journal.read(id);
+    if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
+      ctx.scheduleWake(id, cut.deadline);
+    }
+  }
 }
 
 async function resumeCluster(
@@ -80,7 +102,6 @@ async function resumeCluster(
   if (isBackground && bound.live) {
     await reconcileDisplaced(ctx, bound, signal);
   }
-  ctx.finishRestore(id);
   await driveCluster(ctx, bound, signal);
 }
 
@@ -209,44 +230,6 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   return ctx.holds.start(row, { ...heldChoice(command), begin });
 }
 
-function buildController(
-  ctx: Context,
-  binding: PromiseWithResolvers<ContinueRun>,
-  restorer: ReturnType<typeof createCoordinatorRestorer>,
-): Controller {
-  return {
-    isActive: (id: string): boolean => ctx.active.has(id) || hasActiveStreamPoll(ctx.rows, id),
-    bindAttachments(continuation: ContinueRun, handlers?: AttachmentHandlers): void {
-      binding.resolve(continuation);
-      if (handlers?.cancelDisplaced !== undefined) {
-        ctx.cancelDisplacedAttachment = handlers.cancelDisplaced;
-      }
-      if (handlers?.closeOpenLinksOf !== undefined) {
-        ctx.closeAttachmentsOf = handlers.closeOpenLinksOf;
-      }
-    },
-    bindSubprograms(subprograms: SubprogramRuntime): void {
-      ctx.subprograms = subprograms;
-    },
-    restore: restorer.restore,
-    observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
-    submit: (command: Command) =>
-      restorer.waitRestore(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
-    deliverKeyed(command: Command, onCommitted: () => void): Promise<void> {
-      const run = (): void =>
-        deliverBackgroundKeyed(ctx, command, {
-          onCommitted,
-          resume: (row: Lifetime): Promise<unknown> => resume(ctx, row, true),
-        });
-      return restorer.waitRestore(command.id)?.then(run) ?? Promise.resolve().then(run);
-    },
-    wake: ctx.wake,
-    recoverHeld: ctx.holds.recover,
-    sweepHeld: ctx.holds.sweep,
-    standsBehind: ctx.holds.behind,
-  };
-}
-
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
@@ -255,7 +238,6 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   const base: Omit<Context, "holds"> = {
     recovering: new Set(pending.map((row) => row.run)),
-    finishRestore: (id: string): void => restorer.finishRestore(id),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number): void => {
       scheduleDeadline(ctx, id, when, ctx.wake);
@@ -264,7 +246,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     waitDeferredRetirement: (id: string, signal: AbortSignal) => deferred.wait(id, signal),
     continuation: binding.promise,
     openings: new Map(),
-    policyRunner: new PolicyRunnerRuntime(store, { cwd: root, root }),
+    policyRunner: new PolicyRunnerRuntime(store, root),
     store,
     root,
     host,
@@ -278,11 +260,33 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const ctx: Context = Object.assign(base, { holds: createHolds(base) });
   const deferred = createDeferredRetirements(ctx);
   registerAbortCleanup(ctx);
-  const restorer = createCoordinatorRestorer(ctx, pending, {
+  const { restore, restoring } = createCoordinatorRestorer(ctx, pending, {
     ...(host.shouldDeferRestore !== undefined && { shouldDefer: host.shouldDeferRestore }),
     onRestore: deferred.restore,
   });
-  return buildController(ctx, binding, restorer);
+  return {
+    isActive: (id: string): boolean => ctx.active.has(id) || hasActiveStreamPoll(rows, id),
+    bindAttachments(continuation: ContinueRun, handlers?: AttachmentHandlers): void {
+      binding.resolve(continuation);
+      if (handlers?.cancelDisplaced !== undefined) {
+        ctx.cancelDisplacedAttachment = handlers.cancelDisplaced;
+      }
+      if (handlers?.closeOpenLinksOf !== undefined) {
+        ctx.closeAttachmentsOf = handlers.closeOpenLinksOf;
+      }
+    },
+    bindSubprograms(subprograms: SubprogramRuntime): void {
+      ctx.subprograms = subprograms;
+    },
+    restore,
+    observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
+    submit: (command: Command) =>
+      restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
+    wake: ctx.wake,
+    recoverHeld: ctx.holds.recover,
+    sweepHeld: ctx.holds.sweep,
+    standsBehind: ctx.holds.behind,
+  };
 }
 
 export { runCoordinator };

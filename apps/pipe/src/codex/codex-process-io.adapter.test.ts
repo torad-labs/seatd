@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SessionRecordStore } from "../acp/acp.types.ts";
-import { ownedRecord } from "../acp/acp-owned-record.service.ts";
-import { openCodexInput } from "./codex-process-io.adapter.ts";
+import { openCodexInput, ownedRecord } from "./codex-process-io.adapter.ts";
 
 /*
  * Unit tests for `codex-process-io.adapter.ts`: `ownedRecord` recovers from a transient write failure instead of

@@ -26,6 +26,7 @@ import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 /** Long enough for several looks of a watch at a group that still runs. */
@@ -63,7 +64,7 @@ async function after(watched: Promise<boolean> | undefined, ms: number): Promise
 }
 
 test("a watch signals nothing, and says the command gone only once every process of it has ended", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const { child, said } = await serving(scene, "call-watch");
     const endGroup = ownGroup(process, child);
     try {
@@ -93,7 +94,7 @@ test("a watch signals nothing, and says the command gone only once every process
 });
 
 test("an end is told of a command whose shell was not under way yet when it was asked about", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const launches = launchesOf(scene);
     const command = await announcedCommand(scene.witness, commandCall("call-early", "echo ready"));
     const token = tokenNamed(launches, "call-early");
@@ -105,7 +106,7 @@ test("an end is told of a command whose shell was not under way yet when it was 
 });
 
 test("a command that never started is waited for only as long as its connection is open", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const launches = launchesOf(scene);
     await announcedCommand(scene.witness, commandCall("call-never", "echo ready"));
     const token = tokenNamed(launches, "call-never");
@@ -116,7 +117,7 @@ test("a command that never started is waited for only as long as its connection 
 });
 
 test("a stop of a command already watched still signals it, once, and both wait on the one watch", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const { child, said } = await serving(scene, "call-both");
     const endGroup = ownGroup(process, child);
     try {
@@ -143,7 +144,7 @@ test("a stop of a command already watched still signals it, once, and both wait 
 test(
   "a stop of a command watched for a while sees it end inside its wait, however far apart the watch's looks have grown",
   async () => {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       const target = "call-long-watched";
       const child = await launchCall(scene, { callId: target, command: ENDS_AT_ONCE });
       const endGroup = ownGroup(process, child);
@@ -174,7 +175,7 @@ test("a leaderless group is watched but never signalled, and Stop reports gone o
   const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-watch-orphan-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   try {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       // What the shell leaves behind runs only as long as the test's own file exists: the test ends it by that alone.
       const keep = `${folder}/keep`;
       await Bun.write(keep, "");

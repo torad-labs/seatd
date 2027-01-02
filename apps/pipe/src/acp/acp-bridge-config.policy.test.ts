@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { parseAcpBridgeConfig, parseCodexBridgeConfig } from "./acp-bridge-config.policy.ts";
 
+const CUSTOM_COMPACT_AT = 200_000;
+const AGY_COMPACT_AT = 512_000;
+
 test("a literal -- leaves all following operands untouched, including fake launch and bridge flags", () => {
   const args = [
     "--model=claude-antigravity--gem-4-neon",
@@ -15,8 +18,12 @@ test("a literal -- leaves all following operands untouched, including fake launc
   expect(parsed).toEqual({
     prefix: "claude-antigravity--",
     binary: "agy",
-    isLaunched: false,
+    isScheduleOwner: true,
+    compactAt: AGY_COMPACT_AT,
+    ownMcpConfigPath: undefined,
     peerSocket: undefined,
+    extraSettingsPaths: [],
+    isLaunched: false,
     unsettled: [],
     restArgv: args,
   });
@@ -49,8 +56,13 @@ test("only translator arguments before the stand-in may configure the bridge", (
   expect(parsed).toEqual({
     prefix: "claude-other--",
     binary: "/home/operator/bin/agy",
-    isLaunched: true,
+    isScheduleOwner: true,
+    compactAt: AGY_COMPACT_AT,
+    ownMcpConfigPath: "/home/operator/g.json",
+    mcpSharePath: "/home/operator/.config/seatd/agy-mcp-share.json",
     peerSocket: undefined,
+    extraSettingsPaths: ["/home/operator/.splice/state/desktop-hooks.json", "/etc/more-hooks.json"],
+    isLaunched: true,
     unsettled: [],
     restArgv: ["--model=x", ...operands],
   });
@@ -76,11 +88,17 @@ test("Codex accepts custom binary and prefix overrides only before the operand b
 });
 
 test("a bare bridge flag takes neither a stand-in nor a missing value", () => {
-  expect(parseAcpBridgeConfig(["--extra-settings"]).restArgv).toEqual([]);
+  expect(parseAcpBridgeConfig(["--extra-settings"]).extraSettingsPaths).toEqual([]);
   const parsed = parseAcpBridgeConfig(["--agy-bin", "--stands-in-for", "/usr/bin/claude", "--resume=s-1"]);
   expect(parsed.binary).toBe("agy");
   expect(parsed.isLaunched).toBe(true);
   expect(parsed.restArgv).toEqual(["--stands-in-for", "/usr/bin/claude", "--resume=s-1"]);
+});
+
+test("--agy-compact-at says where agy compacts: 512,000 by default, never at 0", () => {
+  expect(parseAcpBridgeConfig(["--agy-compact-at=200000", "--model=x"]).compactAt).toBe(CUSTOM_COMPACT_AT);
+  expect(parseAcpBridgeConfig(["--agy-compact-at", "0"]).compactAt).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--agy-compact-at=many"]).compactAt).toBe(AGY_COMPACT_AT);
 });
 
 /** What Desktop gave `claude`, after the translator's own flags: passed on as given, whatever the launcher said. */
@@ -130,11 +148,28 @@ test("a launcher that gives each of its flags once, in words that can be read, l
   expect(parseAcpBridgeConfig([]).unsettled).toEqual([]);
 });
 
-test("AGY is spoken to one way, and a launcher that names another is told so", () => {
-  expect(parseAcpBridgeConfig(["--agy-wire=interactive", "--model=x"]).restArgv).toEqual(["--model=x"]);
-  for (const wire of ["record", "desktop", "direct"]) {
-    expect(() => parseAcpBridgeConfig([`--agy-wire=${wire}`])).toThrow("Leave --agy-wire out");
-  }
+test("only a launcher's own flag says whether the record names the peer socket", () => {
+  // Nothing said: the bridge falls back to its environment, so a daemon from before the route rule keeps the record
+  // it has always read (`acp-peer-record.policy.ts`).
+  expect(parseAcpBridgeConfig(["--peer-socket=on"]).peerSocket).toBe("on");
+  expect(parseAcpBridgeConfig(["--peer-socket", "off"]).peerSocket).toBe("off");
   // Past the boundary the words belong to the program this bridge stands in for, never to the bridge.
-  expect(parseAcpBridgeConfig(["--stands-in-for=x", "--agy-wire=record"]).isLaunched).toBe(true);
+  expect(parseAcpBridgeConfig(["--stands-in-for=x", "--peer-socket=on"]).peerSocket).toBeUndefined();
+  // A typo in a profile's `translatorArgs` stops the bridge instead of quietly deciding either way.
+  expect(() => parseAcpBridgeConfig(["--peer-socket=yes"])).toThrow("--peer-socket must be on or off");
+  expect(() => parseAcpBridgeConfig(["--peer-socket"])).toThrow("--peer-socket must be on or off");
+});
+
+test("Seatd runs agy's schedules, unless told to leave them to agy", () => {
+  expect(parseAcpBridgeConfig(["--model=example"]).isScheduleOwner).toBe(true);
+  expect(parseAcpBridgeConfig(["--agy-schedule-owner=agy"]).isScheduleOwner).toBeUndefined();
+});
+
+test("the bridge speaks to Desktop unless it is told that an adapter reads its record", () => {
+  expect(parseAcpBridgeConfig(["--model=example"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--agy-wire=direct"]).isDirect).toBe(true);
+  expect(parseAcpBridgeConfig(["--agy-wire=desktop"]).isDirect).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--agy-wire=desktop"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--agy-wire=record"]).isRecorded).toBe(true);
+  expect(() => parseAcpBridgeConfig(["--agy-wire=claude"])).toThrow("must be desktop or record");
 });

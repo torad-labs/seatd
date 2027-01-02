@@ -26,7 +26,7 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
  *
  * An end seen here is one nobody reported: how the command ended is not known, so its row is told no terminal status.
  * It is told that it no longer runs and leaves the list of running rows, as the row of a command an earlier
- * connection started is. It is called stopped only when a Stop of this session
+ * connection started is (`acp-carried-launches.service.ts`). It is called stopped only when a Stop of this session
  * signalled it first and its exit was then seen.
  */
 
@@ -169,7 +169,7 @@ type HowEnded = Pick<TurnEnd, "stopReason" | "error">;
 
 /**
  * How `agy` ended a turn over a call it still ran. Nothing for a turn that ended in an error: when `agy` is lost,
- * what becomes of its commands' rows is for whoever carries them to say.
+ * what becomes of its commands' rows is for whoever carries them to say (`acp-carried-launches.service.ts`).
  */
 function endingOf(end: HowEnded): TurnEnding | undefined {
   if (end.stopReason === "cancelled") {

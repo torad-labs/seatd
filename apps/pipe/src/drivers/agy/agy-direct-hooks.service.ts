@@ -2,42 +2,34 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type {
   CallbackIssue,
   Command,
-  Observation,
   Observe,
   PromptReview,
   RegisteredReview,
 } from "../../stream/operation.types.ts";
 import { failureMessage } from "../../stream/operation-failure.policy.ts";
-import type { ReturnedMessage } from "../../stream/operation-intents.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
+import { permissionEdits } from "./agy-direct-approval.policy.ts";
 import type { Answer, ReplyAddress, StopReply } from "./agy-direct-hook.types.ts";
-import { answerCards, answerPrompt, answerReview, deliverQuestion } from "./agy-direct-review.service.ts";
+import {
+  childOpportunity,
+  interrupt,
+  observeStop,
+  rootOpportunity,
+  withInstructions,
+} from "./agy-direct-invocation.service.ts";
+import { answerPrompt, answerReview, deliverQuestion, resolveDecision } from "./agy-direct-review.service.ts";
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
-
-/** What Desktop is told of a Stop, by AGY's screen: whether it stopped anything, and the messages it gave back. */
-function stopAnswer(
-  id: string,
-  omitted: readonly string[],
-  isInterrupted: boolean,
-  back: readonly string[] = [],
-): Observation {
-  let facts: JsonRecord = { source: "native_notice", interrupted: isInterrupted };
-  if (isInterrupted || back.length > 0) {
-    facts = { ...facts, cancelled: [...back], [wireNames.stillQueued]: [] };
-  }
-  if (omitted.length > 0) {
-    facts = { ...facts, [wireNames.seatdUnavailable]: [...omitted] };
-  }
-  return { kind: "ack", id, facts };
-}
+import { steerAtOpenHook } from "./agy-steer-transfer.service.ts";
+import { terminalHook } from "./agy-terminal-end.policy.ts";
 
 class DirectHooks {
   disconnected: boolean;
   readonly replies = new Map<string, ReplyAddress>();
+  readonly children = new Map<string, AgyHookRun>();
+  review: RegisteredReview | undefined;
   checks: RegisteredReview[] = [];
   promptChecks: string[] = [];
-  /** What Desktop tells the model of every chat it opens. */
   instructions = "";
   omitted: string[] | undefined;
   readonly awaiting = new Map<string, (value: PromptReview) => void>();
@@ -94,6 +86,8 @@ class DirectHooks {
   }
   cwd: string | undefined;
   readonly observe: Observe;
+  opportunity: AgyHookRun | undefined;
+
   readonly stopReplies = new Map<string, StopReply>();
   readonly tasks: DirectTasks;
   readonly uuid: () => string;
@@ -104,8 +98,7 @@ class DirectHooks {
     this.tasks = new DirectTasks(observe);
   }
 
-  /** `told` is what AGY is given to read before it goes on, at the start of a step. */
-  take(native: AgyHookRun, told: readonly JsonRecord[] = []): void {
+  take(native: AgyHookRun): void {
     if (this.disconnected) {
       let selectedReply: { decision?: "deny"; reason?: string };
       if (native.event === "PreToolUse") {
@@ -117,33 +110,51 @@ class DirectHooks {
       return;
     }
 
-    const stop = this.tasks.hook(native);
+    const run = withInstructions(this, native);
+    this.tasks.hook(run);
     const id = this.uuid();
-    if (stop !== undefined) {
-      native.answer(stop);
-    } else if (native.event === "PreToolUse") {
-      deliverQuestion(this, id, native);
-    } else if (native.event === "Stop") {
-      this.observe({
-        kind: "stopHook",
-        id,
-        scope: native.event,
-        termination: native.termination ?? "absent",
-        isIdle: native.isIdle,
-      });
-      native.answer({ decision: "" });
-    } else if (told.length > 0) {
-      native.answer({ injectSteps: [...told] });
+    if (run.event === "PreToolUse") {
+      deliverQuestion(this, id, run);
+    } else if (run.event === "Stop") {
+      observeStop(this, run, id);
+      this.closeHook(run);
+    } else if (run.root === run.conversation) {
+      // A new invocation is never a destination for an older interrupt.
+      this.settleStop(false);
+      rootOpportunity(this, run, id);
     } else {
-      native.answer({});
+      childOpportunity(this, run);
     }
   }
-  incomplete(id: string, run: AgyHookRun, reason: CallbackIssue, said = failureMessage(reason)): void {
+  private closeHook(run: AgyHookRun): void {
+    if (!terminalHook(run)) {
+      return;
+    }
+    if (run.root === run.conversation) {
+      const current = this.opportunity;
+      if (
+        current &&
+        current.root === run.root &&
+        (current.step === undefined || run.step === undefined || current.step <= run.step)
+      ) {
+        this.opportunity = undefined;
+        current.answer({});
+      }
+      this.settleStop(run.termination === "cancelled", run.termination === "custom_hook", run);
+    } else {
+      const child = this.children.get(run.conversation);
+      if (child?.root === run.root) {
+        this.children.delete(run.conversation);
+        child.answer({});
+      }
+    }
+  }
+  incomplete(id: string, run: AgyHookRun, reason: CallbackIssue): void {
     this.tasks.retireLaunch(run);
     this.observe({ kind: "callbackIssue", id, reason });
     // PreToolUse has no translation-error variant. Prevent execution of
     // an unapproved call and say precisely which part of the exchange failed.
-    run.answer({ decision: "deny", reason: said });
+    run.answer({ decision: "deny", reason: failureMessage(reason) });
   }
 
   answer(command: Answer): "expired" | "answered" {
@@ -166,21 +177,49 @@ class DirectHooks {
       answerReview(this, command, address);
       return "answered";
     }
-    answerCards(this, address, command);
+    permissionEdits(command, this.observe);
+    resolveDecision(this, address, command);
     return "answered";
   }
-
-  /** AGY runs no hook for its own cancel key, so its screen answers a Stop typed as that key. Its notice says it
-   * stopped, with the messages it handed back. An idle editor with no notice says the key stopped nothing. */
-  screenStop(back?: readonly string[]): ReturnedMessage[] {
-    const messages: ReturnedMessage[] = [];
-    for (const [id, { omitted, returned }] of this.stopReplies) {
+  interrupt(id: string, root?: string, omitted: string[] = []): "transferring" | "unavailable" {
+    return interrupt(this, id, root, omitted);
+  }
+  settleStop(isInterrupted: boolean, cooperative = false, owner?: AgyHookRun): void {
+    this.stopReplies.forEach(({ root, step, omitted }, id) => {
+      if (
+        owner &&
+        (owner.root !== root || (owner.step !== undefined && step !== undefined && owner.step < step))
+      ) {
+        return;
+      }
       this.stopReplies.delete(id);
-      const ids = [...(back ?? []), ...returned.map((message) => message.id)];
-      this.observe(stopAnswer(id, omitted, back !== undefined, ids));
-      messages.push(...returned);
+      let partial: JsonRecord;
+      if (omitted.length > 0) {
+        partial = { [wireNames.seatdUnavailable]: [...omitted] };
+      } else {
+        partial = {};
+      }
+      if (isInterrupted) {
+        this.observe({ kind: "ack", id, facts: { ...partial, interrupted: true } });
+      } else if (cooperative && owner !== undefined) {
+        this.observe({
+          kind: "ack",
+          id,
+          facts: { ...partial, stopped: true, reason: "terminal_custom_hook" },
+        });
+      } else {
+        this.observe({ kind: "unavailable", id, reason: "uncertain" });
+      }
+    });
+  }
+
+  steer(parts: readonly string[]): "answered" | "unavailable" {
+    const hook = this.opportunity;
+    if (hook === undefined) {
+      return "unavailable";
     }
-    return messages;
+    this.opportunity = undefined;
+    return steerAtOpenHook(hook, parts);
   }
 
   close(): void {
@@ -189,13 +228,14 @@ class DirectHooks {
     }
     this.disconnected = true;
     this.tasks.close();
-    for (const [id, { returned }] of this.stopReplies) {
-      this.observe({ kind: "unavailable", id, reason: "uncertain" });
-      for (const message of returned) {
-        this.observe({ kind: "lost", id: message.id });
-      }
+    this.settleStop(false);
+    this.opportunity?.answer({});
+    this.opportunity = undefined;
+    for (const address of this.children.values()) {
+      address.answer({});
     }
-    this.stopReplies.clear();
+    this.children.clear();
+    this.review = undefined;
     this.withdrawReview("review_disconnected");
     this.checks = [];
     this.promptChecks = [];
@@ -210,4 +250,4 @@ class DirectHooks {
   }
 }
 
-export { DirectHooks, stopAnswer };
+export { DirectHooks };

@@ -23,7 +23,8 @@ import { wireObject } from "./acp-json.policy.ts";
  * never run: its row ends there and nothing is listed for it, since a row kept and listed tells Desktop a command
  * runs that never did. A command `agy` was told it may run, said is running, or asked no leave for may be running:
  * its row is told no end and stays listed, so that a command that outlives its turn is never shown as gone. Through
- * the drawer, as the session drives it.
+ * the drawer, as the session drives it; what the session tells the drawer of an answer, and the order Desktop is
+ * sent the list and the turn's result in, is `acp-session-leave.service.test.ts`.
  */
 
 afterAll(endOwned);

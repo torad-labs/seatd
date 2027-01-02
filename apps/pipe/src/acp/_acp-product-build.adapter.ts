@@ -2,7 +2,7 @@ import { ownChild } from "./_acp-owned-processes.ts";
 import { claimBuildFolder } from "./_acp-product-build-folder.adapter.ts";
 
 /*
- * The packaged `seatd-pipe` a product test runs (`drivers/agy/_agy-stand-in-world.adapter.ts`): the binary a release check
+ * The packaged `seatd-pipe` a product test runs (`_acp-product-world.adapter.ts`): the binary a release check
  * unpacked and names in SEATD_PIPE_UNDER_TEST, or, without one, a build of the launcher alone by the project's own
  * build script, made once into a folder of this process's own and shared by every file the process runs
  * (`_acp-product-build-folder.adapter.ts` says what removes it).

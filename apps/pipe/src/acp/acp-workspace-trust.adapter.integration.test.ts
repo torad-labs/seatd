@@ -26,34 +26,40 @@ test("trust is not inherited through either a real non-git subfolder or a symlin
       configDir: `${home}/.claude`,
       homeDir: home,
       resolve: realPathOf,
+      claudeArgs: [],
+      extraSettingsPaths: [],
       log: (line: string): void => {
         logged.push(line);
       },
     });
-  expect(await readAt(extracted)).toEqual({});
-  expect(await readAt(`${trusted}/link`)).toEqual({});
+  expect((await readAt(extracted)).table).toEqual({});
+  expect((await readAt(`${trusted}/link`)).table).toEqual({});
   expect(logged).toEqual([
-    `seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${extracted} trusted`,
-    `seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${trusted}/link trusted`,
+    `seatd-pipe: skipped project hooks in untrusted workspace ${extracted}`,
+    `seatd-pipe: skipped project hooks in untrusted workspace ${trusted}/link`,
   ]);
 });
 
-test("non-regular settings files such as FIFOs are skipped without blocking the hook", async () => {
+test("non-regular settings files such as FIFOs are skipped without blocking startup", async () => {
   const home = `${ROOT}/fifo-settings`;
   const project = `${home}/project`;
-  await Bun.$`mkdir -p ${project}/.claude ${home}/.claude && mkfifo ${home}/.claude/settings.json && mkfifo ${project}/.claude/settings.json`.quiet();
+  await Bun.$`mkdir -p ${project}/.claude && mkfifo ${home}/fifo.json && mkfifo ${project}/.claude/settings.json`.quiet();
   await trustProject(home, project);
   const logged: string[] = [];
-  const table = await readHookSettings({
+  const { table } = await readHookSettings({
     cwd: project,
     managedFolders: [],
     configDir: `${home}/.claude`,
     homeDir: home,
     resolve: realPathOf,
+    claudeArgs: [],
+    extraSettingsPaths: [`${home}/fifo.json`],
     log: (line: string): void => {
       logged.push(line);
     },
   });
   expect(table).toEqual({});
-  expect(logged).toEqual([]);
+  expect(logged).toEqual([
+    `seatd-pipe: ${home}/fifo.json was given as settings but cannot be read; its hooks are not run`,
+  ]);
 });

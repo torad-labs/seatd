@@ -240,6 +240,9 @@ function servePeerSocket(
   };
   return {
     socketPath,
+    beginShutdown: (): void => {
+      isClosing = true;
+    },
     close: async (): Promise<void> => {
       isClosing = true;
       withdraw();

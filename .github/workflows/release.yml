@@ -163,14 +163,14 @@ jobs:
           # Run the README from the checkout with the unpacked CLI and the build's pinned Bun.
           PATH="$proof/${full}:$PWD/.toolchain/bun-$(sh scripts/bun-pin.sh)/bin:$PATH" \
             bash examples/workflows/dispatch.sh
-          # The launcher that ships must carry a chat of Claude Desktop's on AGY's terminal. It ships in two forms, and
-          # an install may name either: the slim archive's seatd-pipe, a file of its own, and the full archive's
-          # seatd-pipe, the symlink to the multi-call seatd checked just above, which starts itself again by another
-          # path. Each reads the terminal with the screen library unpacked beside it. The product check drives each
-          # as it was unpacked, never a copy, a renamed binary or a build of its own, with the Bun the build pinned,
-          # and says what became of each form under its label. The script runs both whatever became of the first and
-          # fails unless, for each form, that launcher is there, each of the check's files is, and exactly its
-          # scenarios ran, all passing and none skipped: a green `bun test` alone proves none of that.
+          # The launcher that ships must stop exactly one background task of a Desktop Gemini session. It ships in
+          # two forms, and an install may name either: the slim archive's seatd-pipe, a file of its own, and the full
+          # archive's seatd-pipe, the symlink to the multi-call seatd checked just above, which runs its translator
+          # and its launch hook again by another path. The product check drives each as it was unpacked, never a
+          # copy, a renamed binary or a build of its own, with the Bun the build pinned, and says what became of
+          # each form under its label. The script runs both whatever became of the first and fails unless, for each
+          # form, that launcher is there, each of the check's files is, and exactly its scenarios ran, all passing
+          # and none skipped: a green `bun test` alone proves none of that.
           "$PWD/.toolchain/bun-$(sh scripts/bun-pin.sh)/bin/bun" scripts/product-check.ts \
             "slim=$proof/slim/seatd-pipe" "full=$proof/${full}/seatd-pipe"
           env -i BUN_BE_BUN=1 "$@" "$proof/${full}/seatd-daemon" -e '
@@ -196,9 +196,6 @@ jobs:
               codesign -v "$proof/${full}/seatd"
               codesign -v "$proof/${full}/libseatd_screen.dylib"
               codesign -v "$proof/slim/seatd-pipe"
-              codesign -v "$proof/slim/libseatd_screen.dylib"
-              codesign -v "$proof/${full}/seatd-window"
-              codesign -v "$proof/slim/seatd-window"
               ;;
           esac
 

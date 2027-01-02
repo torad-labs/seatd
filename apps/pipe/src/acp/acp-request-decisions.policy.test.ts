@@ -3,7 +3,7 @@ import recorded from "../../../../fixtures/desktop-cli-protocol/desktop-requests
 import contract from "../../../../fixtures/desktop-cli-protocol/protocol-contract.json" with { type: "json" };
 import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
-import { DECISION_ROWS } from "./acp-request-decisions.policy.ts";
+import { DECISION_ROWS, DECLARED_FEATURES, decisionOf } from "./acp-request-decisions.policy.ts";
 
 /*
  * The decision table names every control request Desktop can send, and nothing else. What Desktop can send is read
@@ -29,4 +29,14 @@ test("all installed Desktop requests are decided once and only recorded requests
   );
 
   expect(dead).toEqual([]);
+});
+
+test("each feature the translator declares is one Desktop reads, and brings only requests the table serves", () => {
+  const unread = DECLARED_FEATURES.filter(([feature]) => !recorded.features.includes(feature));
+  const unserved = DECLARED_FEATURES.flatMap(([, requests]) =>
+    requests.filter((name) => decisionOf(name).kind !== "served"),
+  );
+
+  expect(unread).toEqual([]);
+  expect(unserved).toEqual([]);
 });

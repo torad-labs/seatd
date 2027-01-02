@@ -213,14 +213,14 @@ reaches.
 To check only some of what a branch holds, name the files:
 
 ```sh
-bun run check:changed apps/pipe/src/drivers/agy/agy-terminal-controls.adapter.ts
+bun run check:changed apps/pipe/src/drivers/agy/agy-sign-in.service.ts
 ```
 
 If something fails, fix it and run the command again. A test file that passed
 isn't run again until it or its source changes. Knip, tests elsewhere,
 the native build and the other platform are CI's.
 
-The changed-file check is offline with respect to Gemini. Run `bun run check:agy-live` explicitly only when you intend to use the signed-in account and its quota. So does `bun run check:agy-use-cases --pipe <built seatd-pipe>`: it takes one chat through every use case Claude Desktop has of AGY, and writes a report of what works and what fails, with the logs. While you fix one case, run only that one: `--only <flow> --case <words of its name>`.
+The changed-file check is offline with respect to Gemini. Run `bun run check:agy-live` explicitly only when you intend to use the signed-in account and its quota.
 
 ### The full check
 
@@ -230,7 +230,8 @@ bun run check
 
 This is what CI runs. Use it only to reproduce a CI failure that nothing
 smaller shows. Don't run it before opening a pull request: the two required CI checks run the suite on both
-platforms. While editing, use the individual tools and focused tests below.
+platforms, less the command-ownership tests when the change reaches none of
+them. While editing, use the individual tools and focused tests below.
 After the frozen install,
 `scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
 knip, ast-grep, the workspace and package declaration type checks, and the
@@ -253,24 +254,33 @@ Every shard checks its own JUnit report for skipped and todo tests. Pull
 requests whose entire diff against their merge base touches only unconsumed
 prose guides validate the prose diff and satisfy both required `Check (…)`
 verdicts without launching the matrix; Markdown files read by tests
-or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
-and any ambiguous diff keep the full matrix.
+or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
+`docs/harness-profiles.md`) and any ambiguous diff keep the full matrix.
 Both platform checks must pass before merging.
 
+The command-ownership tests (`acp-ownership-*` and `acp-carried-matrix` in
+`apps/pipe/src/acp`) take about a third of CI's test time. A pull request
+runs them only when it would bring to `main` a change to something they load,
+something the launch hook they start loads, or the settings every test runs
+under (`scripts/ci-ownership-tests.ts`). A push to `main` leaves no file out,
+and neither does `bun run check` or `bun run test`. When several pushes land
+close together, GitHub runs the newest and drops those still waiting, so a
+failure on `main` can come from any of them.
+
 A push to `main` skips the matrix when a pull request's run already passed all
-of it on exactly the same content (the same git tree).
+of it, with no file left out, on exactly the same content (the same git tree).
 That run leaves an artifact named after the workflow and the tree, and the scope
 job on `main` looks it up and names the run in its summary. Without such a
 record, or with any doubt about it, everything runs. It also runs while `main`
 lacks one of the caches that pull requests read.
 
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) runs on
-pull requests that can affect shipped macOS archives or the Desktop
+pull requests that can affect shipped macOS archives or the Desktop Stop
 product check, and by hand (`workflow_dispatch`). Pull requests confined to
 documentation, non-product tests, lint rules, CI tooling, or Linux systemd
 units skip the archive builds. On `macos-15` it builds the
 `darwin-arm64` and `darwin-x86_64` archives with the release's own
-`scripts/build-pinned.sh`, unpacks them, and runs the Desktop product
+`scripts/build-pinned.sh`, unpacks them, and runs the Desktop Stop product
 check (see [Tests](#tests)) through `scripts/product-check.ts` against both
 forms of each archive's `seatd-pipe`, the Intel programs under Rosetta 2. It
 builds the pull request's head commit and publishes nothing: its logs and
@@ -424,8 +434,12 @@ suites over five seconds — while both sets' totals varied alike, because small
 files average out. So an unstable file is worth making stable for the sake of
 the cut, whatever the shards do.
 
-Ubuntu runs seven test shards and macOS nine. Watch queue time alongside the longest leg: more jobs only help
-when runners are available.
+Ubuntu runs seven test shards and macOS nine. With six macOS shards the
+ownership tests could land six heavy files on one runner, while other runners
+finished minutes earlier. Splitting the ranges gives those files separate
+workers without increasing the number of simultaneous tests on any runner.
+Watch queue time alongside the longest leg: more jobs only help when runners
+are available.
 
 What leaves tests out is a matrix that no longer runs every shard of a platform.
 Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
@@ -468,28 +482,36 @@ Integration and end-to-end tests spawn real processes, so they need the
 supported platform from the prerequisites above: a systemd user session on
 Linux, launchd on macOS.
 
-One group of integration tests is a product check: a Claude Desktop session on `agy`, through the packaged program.
+One group of integration tests is a product check: what Stop on a background
+task does in a Claude Desktop session on `agy`.
 
 ```sh
-bun test agy-product
+bun test acp-stop-product acp-desktop-gemini-transport
 ```
 
-It starts the packaged `seatd-pipe` the way Desktop starts a session, and as a program on the managed wire, with a
-stand-in `agy` that draws AGY's screen, takes its keys, runs its hooks and writes its transcript
-(`apps/pipe/src/drivers/agy/_agy-stand-in.adapter.ts`), and no daemon. The scenarios hold that a chat is
-answered and Stop gives back what was queued, together; that a message sent before AGY is open waits for it; that the
-model and the effort change with the next answer; that a command runs only once it is allowed; that a program's
-`agy` is the same terminal; that AGY has the servers Desktop gives a chat, and what Desktop says of them, before it
-answers; and that other sessions find the chat, write to it and hear what became of their message. Without `SEATD_PIPE_UNDER_TEST` the file builds the launcher once; set it to the path of a
-built `seatd-pipe` to check that program instead. The stand-in is not `agy` and nothing here starts Desktop, so a pass
-proves neither: `bun run check:agy-use-cases` runs the real `agy`.
+The delivery scenarios cover the original and translated routes. They check
+that each message reaches agy once, including long and multiline input, and
+that replies arrive intact while a background job runs. A message sent
+during a reply gets its own answer in order. The launcher must keep the
+same owner while the job runs. The check runs
+`acp-desktop-gemini-transport.integration.test.ts` and the
+`acp-stop-product*.integration.test.ts` files in
+`apps/pipe/src/acp/`. They start the packaged `seatd-pipe` the way Desktop
+starts a session, with a stand-in `agy` first on `PATH` and real shell jobs,
+and no daemon. What each Stop did is read from the process table and what
+Desktop was told from the stream, neither on the other's word. Without
+`SEATD_PIPE_UNDER_TEST` each file builds the launcher once; set it to the path
+of a built `seatd-pipe` to check that program instead. The stand-in is not
+`agy` and nothing here starts Desktop, so a pass proves neither. Run it after
+changing what Stop does there; CI runs it with
+every other test. The behavior it holds is described in the wiki's
+[Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy).
 
 A release ships `seatd-pipe` in two forms, and `bun test` alone checks
 neither: the slim archive holds it as a file named `seatd-pipe`, and the
 full archive holds `seatd-pipe` as a symlink to the multi-call `seatd`. In
-a release both are the one multi-call program, which runs its launch hook
-again by a different path under each name, and reads the screen library
-beside it. To check
+a release both are the one multi-call program, which runs its translator
+and its launch hook again by a different path under each name. To check
 both as a release does, build the two archives, unpack them, and name each
 form's `seatd-pipe` by a label:
 
@@ -505,17 +527,160 @@ tar -xzf dist/rig-archive/seatd-pipe-slim.tar.gz -C "$proof/slim"
 `scripts/build-pinned.sh` fetches the pinned Bun and Rust into `.toolchain/`
 in the tree and replaces `dist/rig-archive/`.
 
-`scripts/product-check.ts` runs the same file once for each form named,
+`scripts/product-check.ts` runs the same files once for each form named,
 in separate Bun processes with separate JUnit reports. The two forms run
-serially on a host. It prints one line
+serially on a host: each already runs concurrent Stop scenarios, and two
+such sets under Rosetta can exceed a real Stop deadline. It prints one line
 per form in argument order after all finish, even when one fails. It
-exits 1 unless, for every form, the launcher named is there, the
-check's file is, and exactly its 15 scenarios ran, all passing and none
+exits 1 unless, for every form, the launcher named is there, each of the
+check's files is, and exactly its 43 scenarios ran, all passing and none
 skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
 a renamed `seatd` is the other form. The script checks only the forms it
 is named and refuses to run with none; it does not itself require both, so
 name both: a pass with one named says nothing of the other, and a
 `SEATD_PIPE_UNDER_TEST` set around the script names none.
+
+### The session model
+
+`seatd-pipe`'s `agy` translator has three generated checks in `apps/pipe/src/acp`.
+
+- `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
+  steering on as in production, through random orderings of what Desktop and
+  `agy` can do, `agy` exiting, relaunching, failing to start and refusing
+  prompts included. Its `agy` handles prompts as agy 1.5.17 was seen to
+  (`_acp-model-launch.ts`): a steered prompt is taken and the one before it
+  answered at once, a prompt is refused at the door while `agy` waits on a
+  question or is stopping, and its answers reach the translator in the order
+  written, possibly after the translator has acted. Everything that crosses an
+  edge is logged in order in the run's trace (`_acp-model-trace.ts`). After every operation, and again once
+  Desktop's input closes, the invariants in `_acp-session-invariants.ts` are
+  checked over that trace: the protocol ones (each request answered once,
+  every frame in the contract, a clean close) and the data-flow ones (every
+  Desktop message reaches `agy` once and in order unless Desktop withdrew it,
+  was told it could not run, or stopped it before `agy` was given it, in
+  which case it has one result saying so, owed when nothing of `agy`'s ran,
+  and never reaches `agy`
+  (`_acp-session-stop-checks.ts`), each turn ends with one result naming its
+  message once `agy` has answered every prompt of the turn, that result is an
+  error exactly when `agy` refused, lost or stopped the turn's messages and
+  none was given again, a message `agy` was lost holding is given again only
+  if none of its turn's work reached Desktop, and every text `agy` streams
+  reaches Desktop once, in order). The headers of
+  `_acp-session-flow-checks.ts` and `_acp-session-outcome-checks.ts` say which
+  rules come from Desktop's side and which two restate the translator.
+  Each run is launched with a drawn `--model` and `--effort`, and Desktop's
+  model and effort pickers act at any point: before `initialize`, during an
+  open (the model's `agy` can be slow to answer one), mid-turn, after `agy`
+  exited and after an open failed, with `set_model` to a model the roster
+  offers or one it does not, `apply_flag_settings` with an `effortLevel` the
+  model may not offer, alone or with Desktop's `ultracode` beside it, and
+  `get_settings`. Its `agy` takes or refuses each
+  model and level as `_acp-model-config.ts` says, in agy's words for a level.
+  The picker's invariants (`_acp-session-config-checks.ts`) hold that a model
+  the roster offers is taken whenever `agy` can be started, that what Desktop
+  is shown names the model the running `agy` holds (read from the agent's side
+  of the trace) and, once Desktop's choice is taken, that one, that no answer
+  claims a model or effort `agy` refused or does not hold, and that a refused
+  change's error carries `agy`'s own reason. A request counts as an open's
+  when it comes right after `agy` answers the open, as the open's first for
+  its option (`_acp-session-config-opens.ts`); an `agy` that refuses the model
+  its open asked for counts as not started. Desktop also withdraws a message
+  it sent or presses Send now on one (`update_queued_message`) at any point,
+  and `_acp-session-join-checks.ts` holds that a message that can join the
+  running turn (no question open and no change unanswered ahead of it) is
+  given to `agy` before that turn's result. A
+  second test counts, over a fixed seed, how many runs reach each interleaving
+  the model names (`_acp-session-model-coverage.ts`), and fails if one is never
+  reached.
+- `acp-turn-background-model.service.test.ts` drives the real `runAcpSession`
+  through one person's turn in which `agy` makes a step of calls, some sent to
+  the background in words the translator knows or not, in the orders `agy`'s
+  loop allows (`_acp-background-turn-model.ts`). It holds that the turn ends
+  once `agy` replied with no card open, whatever is still running, and not
+  before, that the next message is given to `agy`, and that every call's card
+  is answered once. Replay a failure with
+  `ACP_BACKGROUND_MODEL_SEED=<seed>`. The law the end rests on, that `agy`
+  writes no step while a call of the step before has no result, is checked
+  against the conversations `agy` recorded on a machine by
+  `bun scripts/agy-reply-law.ts [brain folder]`, which prints counts and exits
+  non-zero on a breach. Run it after `agy` updates.
+- `acp-session-model-checks.service.test.ts` tests the checker alone: for each
+  invariant, a hand-built trace that breaks it and nothing else, and for the
+  exceptions, that each excuses only the request or message it concerns.
+- `acp-agent-surface.service.test.ts` sends the translator each kind of news its `agy` driver can give
+  once. Its table (`_acp-agent-surface-table.ts`) says what Desktop must be sent
+  for it, and what `agy` must be told when it asked something.
+
+**Replaying a failure.** fast-check shrinks a failing run to its shortest
+sequence, and the failure ends with the command that replays it:
+`ACP_MODEL_SEED=<seed> ACP_MODEL_PATH=<path> bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
+The seed and the number of orderings are also in the property's name, which
+the runner prints whether the test passes, fails or times out. Every runner
+checks the same 5,000 orderings, with no time budget, so a pass covers that
+many whatever the machine's speed. A single run that hangs fails as itself
+after 10 seconds. At the default count the whole property, generation and
+shrinking together, ends by a ten-minute deadline, inside CI's 20-minute leg:
+reaching it fails the property, and if an ordering had failed, prints the
+smallest one found so far. A count asked for with `ACP_MODEL_RUNS=<n>` is a
+sweep and is not held to that deadline. A seed draws the same orderings only
+on the same tree: a change to an arbitrary draws others, and a change only to
+the code under test may fail one it drew before. The quiet model
+(`ACP_QUIET_RUNS`, 5,000 sessions with the transcript watched and without) and
+the background-turn model (`ACP_BACKGROUND_MODEL_RUNS`, 200) work the same
+way.
+
+**Sweeping before a release.** One check draws a few thousand orderings, and the
+defects the model has found showed up about once in several hundred thousand.
+A change to the session model, or to anything under `apps/pipe/src/acp` that
+it drives, is swept once before the next release, not on each pull request:
+`bun run sweep:acp-model` runs 20 fresh
+seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
+them). It runs independent seeds in
+parallel, bounded by the host's CPU count and the test worker budget.
+It prints the failing seeds and replay commands and exits non-zero on
+failure. Preserve that exit status; piping the run into a log filter can
+hide a failure. It is separate from `bun run check`.
+
+On Rig, use `bun run sweep:acp-model:rig` instead of starting the local
+sweep. From a clean commit it submits three portable batches (7, 7 and 6
+seeds) of the same tree. Each worker runs the normal sweep with 50,000
+orderings per seed. All workers must succeed and report 20 distinct
+passing seeds between them. This is one proof, not a second sweep.
+
+**A violation.** Decide from the code whether it is intended. Either fix the
+translator, or add the violation to `EXCEPTIONS` in
+`_acp-session-model-exceptions.ts` with its condition
+(`_acp-session-model-conditions.ts`, or
+`_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
+read from the trace for the one request or message the violation is about, so
+the same violation about anything else, or anywhere else, still fails. Give a
+verdict (`intended`, with the reason the code or the protocol gives, or
+`defect`, with its issue), the translator functions that decide it, and the
+minimal sequence.
+A test checks that every exception still happens in its state, so the table
+never outlives the behavior it excuses. When a defect is fixed, its exception
+goes, and the sequences that showed it move to
+`_acp-session-model-regressions.ts`, which the model runs on every check.
+
+**Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
+`_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, logging
+what it sends in the trace before it is sent, so the invariants see it in its
+place. An operation whose outcome needs time to pass runs on the translator's
+timer port (`AcpSessionDeps.turnTimer`, `acp-timer.service.ts`): use `timerOf` and
+`waitOnTimer` or `sleepOnTimer` in the session services, and let the model's
+manual clock fire it with an `advance` operation. Do not use `setTimeout`,
+`Bun.sleep` or `performance.now` for a session wait; process edges such as hook
+command deadlines and owned schedules keep their own clocks.
+
+**Adding a surface row.** Add the kind of news and an example to
+`_acp-agent-surface-rows.ts`. Then add its row, with the frames Desktop must be
+sent, to `SURFACE` in `_acp-agent-surface-table.ts`. The model draws its agent
+updates from the same examples.
+
+What the model picker's checks do not cover: what `agy` does to its level when
+its model changes (the model's `agy` keeps it), and a change answered before
+`initialize` that the open then has `agy` refuse, which is answered success as a
+launch flag (an `intended` exception, the owner's call).
 
 ### Parity
 
@@ -549,13 +714,7 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   of them may be imported by server code.
 - **The screen engine is Rust.** `packages/screen-engine` wraps rio-vt in a
   C ABI loaded through `bun:ffi`, with a surface of integers and
-  caller-owned byte buffers only.
-- **The window recorder is Swift.** `apps/pipe/native/seatd-window.swift` is a
-  macOS program of its own, which `seatd-pipe --window` holds as it holds a
-  terminal. macOS gives the screen and the accessibility tree only through its
-  own frameworks, which Bun cannot call, and Swift is checked against them and
-  fetches nothing. It is one file with no dependencies. `bun run build-window`
-  builds it. There is no other native code.
+  caller-owned byte buffers only. There is no other native code.
 - **Each rule has exactly one owner.** Biome formats and lints.
   dependency-cruiser holds every import rule. knip finds unused code.
   ast-grep holds the file suffixes and naming rules Biome cannot express.
@@ -699,15 +858,15 @@ by their version alone. So a version names exactly one build:
   it fails between the two, rerun its failed job: a version already in the
   bucket is not uploaded again.
 - The release workflow (`.github/workflows/release.yml`) runs the Desktop
-  product check (see [Tests](#tests)) on every platform it builds,
+  Stop and Gemini delivery product check (see [Tests](#tests)) on every platform it builds,
   with the pinned Bun, against both forms `seatd-pipe` ships in, each as
   unpacked from that platform's archives: the slim archive's file, and the
   full archive's symlink to the multi-call `seatd`, which the workflow
   first checks is that symlink. So the launcher that ships is the one
   checked, by either name an install can give it. It runs both through
   `scripts/product-check.ts`, which reports each form under its label and
-  fails the release unless, for each, that launcher is there, the
-  check's file is, and exactly its 15 scenarios ran, all passing and none
+  fails the release unless, for each, that launcher is there, each of the
+  check's files is, and exactly its 43 scenarios ran, all passing and none
   skipped. A scenario added or removed changes that number in
   `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
   programs run under Rosetta 2 there, as in its other checks. The release

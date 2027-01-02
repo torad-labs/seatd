@@ -1,6 +1,7 @@
 import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import type { HookTable } from "./acp-hook.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import type { HookTable } from "./acp-hook-edge.types.ts";
 import {
   brokenMatchersOf,
   hookTableOf,
@@ -8,16 +9,18 @@ import {
   mergeHookSources,
   type SettingsScope,
   type SettingsSource,
+  settingsFlagValuesOf,
 } from "./acp-hook-settings.policy.ts";
+import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 import { isInsideFolder } from "./acp-memory.policy.ts";
 import { isWorkspaceTrusted, readBoundedFile } from "./acp-workspace-trust.adapter.ts";
 
 /*
- * Reads Claude Code settings files for `seatd-pipe --claude-hook` in order: managed (`managed-settings.json` and
- * `managed-settings.d/*.json`), user (`<config>/settings.json`), project (`<cwd>/.claude/settings.json`) and local
- * (`<cwd>/.claude/settings.local.json`). Project/local hooks run only in workspaces trusted in Claude Code's trust
- * store (`hasTrustDialogAccepted: true`) and confined to `cwd`. They are read again for each hook AGY runs.
+ * Reads Claude Code settings files for `seatd-pipe --agy` hooks in order: managed (`managed-settings.json` and
+ * `managed-settings.d/*.json`), user (`<config>/settings.json`), project (`<cwd>/.claude/settings.json`), local
+ * (`<cwd>/.claude/settings.local.json`), Desktop's `--settings`, and `--extra-settings`. Project/local hooks run only
+ * in workspaces trusted in Claude Code's trust store (`hasTrustDialogAccepted: true`) and confined to `cwd`.
  */
 
 /** Where Claude Code's managed settings live, on Linux and on macOS. */
@@ -27,6 +30,7 @@ const MANAGED_SETTINGS_FOLDERS: readonly string[] = [
 ];
 const DROP_IN_FOLDER = "managed-settings.d";
 const DROP_IN_NAMES = new Bun.Glob("*.json");
+const INLINE_JSON_START = "{";
 const MAX_SETTINGS_BYTES = 1_048_576;
 const ABSENT_DIR_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
@@ -40,9 +44,19 @@ interface HookSettingsPlaces {
   readonly configDir: string | undefined;
   /** The user's home folder, used to locate `~/.claude.json` for workspace trust checks. */
   readonly homeDir?: string | undefined;
+  /** Claude's own arguments, where Desktop's `--settings` is. */
+  readonly claudeArgs: readonly string[];
+  readonly extraSettingsPaths: readonly string[];
   log(line: string): void;
   /** The real path a settings file is read at, or none when it may not be read. */
   readonly resolve: ResolvePath;
+}
+
+function absoluteOf(path: string, cwd: string): string {
+  if (path.startsWith("/")) {
+    return path;
+  }
+  return `${cwd}/${path}`;
 }
 
 async function textAt(
@@ -63,6 +77,7 @@ async function fileSource(
   path: string,
   options: {
     readonly scope: SettingsScope;
+    readonly isNamed?: boolean;
     readonly confinedTo?: string | undefined;
     log(line: string): void;
     readonly resolve: ResolvePath;
@@ -70,7 +85,9 @@ async function fileSource(
 ): Promise<SettingsSource> {
   const text = await textAt(path, { confinedTo: options.confinedTo, resolve: options.resolve });
   const settings = parseJsonRecordLine(text ?? "");
-  if (text !== undefined && settings === undefined) {
+  if (text === undefined && options.isNamed === true) {
+    options.log(`seatd-pipe: ${path} was given as settings but cannot be read; its hooks are not run`);
+  } else if (text !== undefined && settings === undefined) {
     options.log(`seatd-pipe: ${path} is not a JSON object; its hooks are not run`);
   }
   return { origin: path, scope: options.scope, settings };
@@ -105,6 +122,22 @@ async function managedPathsOf(
   return [base, ...dropIns.map((name) => `${folder}/${DROP_IN_FOLDER}/${name}`)];
 }
 
+function flagSource(value: string, places: HookSettingsPlaces): Promise<SettingsSource> {
+  if (!value.trimStart().startsWith(INLINE_JSON_START)) {
+    return fileSource(absoluteOf(value, places.cwd), {
+      scope: "extra",
+      isNamed: true,
+      log: places.log,
+      resolve: places.resolve,
+    });
+  }
+  const settings = parseJsonRecordLine(value);
+  if (settings === undefined) {
+    places.log("seatd-pipe: an inline --settings value is not a JSON object; its hooks are not run");
+  }
+  return Promise.resolve({ origin: "--settings", scope: "extra", settings });
+}
+
 async function hasAnyFile(paths: readonly string[], log: (line: string) => void): Promise<boolean> {
   const checks = await Promise.all(
     paths.map((path) =>
@@ -127,22 +160,26 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
   const { cwd, configDir, log, resolve } = places;
   const realCwd = (await realPathOf(cwd)) ?? cwd;
   const folders = places.managedFolders ?? MANAGED_SETTINGS_FOLDERS;
-  const projectPaths = [`${cwd}/.claude/settings.json`, `${cwd}/.claude/settings.local.json`] as const;
-  const [managedPaths, hasProject] = await Promise.all([
+  const [managedPaths, trusted] = await Promise.all([
     Promise.all(folders.map((folder) => managedPathsOf(folder, { resolve, log }))).then((groups) =>
       groups.flat(),
     ),
-    hasAnyFile(projectPaths, log),
+    isWorkspaceTrusted({
+      realCwd,
+      configDir,
+      homeDir: places.homeDir,
+      resolve,
+    }),
   ]);
+  const projectPaths = [`${cwd}/.claude/settings.json`, `${cwd}/.claude/settings.local.json`] as const;
   const projectSources: Promise<SettingsSource>[] = [];
-  // Claude Code's trust store can be large: it is read only for a project that has settings of its own.
-  if (hasProject && (await isWorkspaceTrusted({ realCwd, configDir, homeDir: places.homeDir, resolve }))) {
+  if (trusted) {
     projectSources.push(
       fileSource(projectPaths[0], { scope: "project", confinedTo: realCwd, log, resolve }),
       fileSource(projectPaths[1], { scope: "local", confinedTo: realCwd, log, resolve }),
     );
-  } else if (hasProject) {
-    log(`seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${cwd} trusted`);
+  } else if (await hasAnyFile(projectPaths, log)) {
+    log(`seatd-pipe: skipped project hooks in untrusted workspace ${cwd}`);
   }
   const userSources: Promise<SettingsSource>[] = [];
   if (configDir?.startsWith("/") === true) {
@@ -152,11 +189,17 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
     ...managedPaths.map((path) => fileSource(path, { scope: "managed", log, resolve })),
     ...userSources,
     ...projectSources,
+    ...settingsFlagValuesOf(places.claudeArgs).map((value) => flagSource(value, places)),
+    ...places.extraSettingsPaths.map((path) =>
+      fileSource(absoluteOf(path, cwd), { scope: "extra", isNamed: true, log, resolve }),
+    ),
   ]);
 }
 
-/** The hook table, every source's hooks merged as Claude Code merges them. */
-async function readHookSettings(places: HookSettingsPlaces): Promise<HookTable> {
+/** The session's hook table, every source's hooks merged as Claude Code merges them, and what Desktop is told of it. */
+async function readHookSettings(
+  places: HookSettingsPlaces,
+): Promise<{ readonly table: HookTable; readonly listing: JsonRecord }> {
   const sources = await readSettingsSources(places);
   for (const { origin, settings } of keptSourcesOf(sources)) {
     for (const matcher of brokenMatchersOf(hookTableOf(settings))) {
@@ -165,7 +208,7 @@ async function readHookSettings(places: HookSettingsPlaces): Promise<HookTable> 
       );
     }
   }
-  return mergeHookSources(sources);
+  return { table: mergeHookSources(sources), listing: hooksListingOf(sources) };
 }
 
 export { readHookSettings };

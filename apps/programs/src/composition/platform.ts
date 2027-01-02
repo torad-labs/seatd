@@ -14,7 +14,6 @@ import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { subscribeEndpoint } from "../adapters/host-files/endpoint-watch.adapter.ts";
 import { observePath } from "../adapters/host-files/observation.adapter.ts";
-import { programPipe } from "../run/program-pipe.adapter.ts";
 
 function platformLease(): PathLease {
   if (process.platform === "darwin") {
@@ -81,13 +80,12 @@ export function watchEndpoint(path: string, changed: (error?: unknown) => void):
   return subscribeEndpoint(path, { changed });
 }
 
-/** Platform-native K3 OS confinement backend (Linux bwrap/unshare, macOS sandbox-exec), started through the pipe. */
-export function confinementBackend(root: string | undefined): ConfinementBackend {
-  const launcher = programPipe(root);
+/** Platform-native K3 OS confinement backend (Linux bwrap/unshare, macOS sandbox-exec). */
+export function confinementBackend(): ConfinementBackend {
   if (process.platform === "darwin") {
-    return createDarwinConfinement({ launcher });
+    return createDarwinConfinement();
   }
-  return createLinuxConfinement({ launcher });
+  return createLinuxConfinement();
 }
 
 /** Platform-native filesystem sandbox launcher used to wrap managed `seatd-pipe` endpoints. */

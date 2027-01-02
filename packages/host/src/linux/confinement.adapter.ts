@@ -7,19 +7,14 @@ import {
   validateConfinementSpec,
 } from "../confinement.port.ts";
 import { assertDisjoint, buildSafeEnv, DEFAULT_PATH, shellQuote } from "../confinement-launch.ts";
-import type { PipeLauncher } from "../piped-launch.ts";
 import type { BrokerPair } from "../posix/broker-channel.ts";
 import { spawnWithBroker } from "../posix/confined-spawn.ts";
-import { createProcessSignals } from "../posix/process-signals.adapter.ts";
 import { createLinuxBrokerPair } from "./broker-channel.adapter.ts";
 import { buildBwrapArgs } from "./confinement-args.policy.ts";
-import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
 interface LinuxConfinementOptions {
   /** Override path to bubblewrap (`bwrap`) binary; set to empty string to disable. */
   readonly bwrapPath?: string;
-  /** The pipe each sandbox is started through. Without one it is started directly. */
-  readonly launcher?: PipeLauncher;
 }
 
 const PREFLIGHT_TIMEOUT_MS = 5000;
@@ -95,19 +90,7 @@ function resolvePaths(spec: ConfinementLaunchSpec): {
   return { workspace: resolvedWorkspace, denied: [...allDenied] };
 }
 
-/**
- * Ends all of a launcher's group. `bwrap` is in it, and one that has only just started does not end with the launcher
- * by itself yet.
- */
-function endLauncherGroup(pgid: number, isReaped: boolean): void {
-  const signals = createProcessSignals({ facts: createLinuxProcessFacts() });
-  signals.signalGroup({ pgid, leader: { kind: "child", isReaped } }, "SIGKILL");
-}
-
-function launchLinuxConfined(
-  spec: ConfinementLaunchSpec,
-  { binary, launcher }: { readonly binary: string; readonly launcher: PipeLauncher | undefined },
-): ConfinedProcess {
+function launchLinuxConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
   const { workspace, denied } = resolvePaths(spec);
   const env = buildSafeEnv(spec, { workspace, tmpDir: "/tmp" });
   const cmdArgs = buildBwrapArgs(spec, { workspace, denied, env });
@@ -119,12 +102,10 @@ function launchLinuxConfined(
   try {
     child = spawnWithBroker([binary, ...cmdArgs], {
       workspace,
-      // bwrap itself reads none. The program's is among its arguments, where one variable may be as long as any other.
-      env: {},
+      env,
       timeoutMs: spec.timeoutMs,
       input: spec.stdin,
       brokerPair,
-      launcher,
     });
   } catch (error) {
     brokerPair?.closeChildFd();
@@ -140,16 +121,10 @@ function launchLinuxConfined(
     stderr: child.stderr,
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
-      if (launcher !== undefined) {
-        endLauncherGroup(child.pid, true);
-      }
     }),
     kill(): void {
       brokerPair?.channel.close();
       if (child.exitCode === null && child.signalCode === null) {
-        if (launcher !== undefined) {
-          endLauncherGroup(child.pid, false);
-        }
         child.kill("SIGKILL");
       }
     },
@@ -186,7 +161,7 @@ function createLinuxConfinement(options: LinuxConfinementOptions = {}): Confinem
       if (binary === undefined) {
         throw new Error(`confinement_unavailable: ${UNAVAILABLE_REASON}`);
       }
-      return launchLinuxConfined(spec, { binary, launcher: options.launcher });
+      return launchLinuxConfined(binary, spec);
     },
   };
 }

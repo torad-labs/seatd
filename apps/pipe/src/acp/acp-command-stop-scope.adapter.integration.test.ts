@@ -1,14 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
 import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
-import { here, stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
+import { here, stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
 import { heard, inScene, isProcessRunning, launchCall, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 
 /*
  * A pid and a start name a process only in one pid space, on one boot. A stop on a live connection is told where its
- * folder's launches were recorded and which host it runs on. With either fact
+ * folder's launches were recorded and which host it runs on, as a stop of a folder taken over is. With either fact
  * missing, on either side, or the two sides unlike, nothing is verified: the Stop is refused as unverified, the
  * command is sent no signal and runs on, and it is not watched. The command is a real shell under the real hook and
  * shim, verified by the host's own process reads, that says each signal it is sent.
@@ -16,6 +16,7 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 const HERE = here();
 
 const UNANSWERABLE: readonly {
@@ -63,7 +64,7 @@ test("a live command cannot be stopped or watched from a different or unknown bo
   // The negative controls need both host facts or every refusal could have the same cause.
   expect(HERE.bootId).toBeDefined();
   expect(HERE.pidDomain).toBeDefined();
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const shell = await launchCall(scene, { callId: "call-a", command: countingCommand(probeOf(scene)) });
     const said = heard(shell);
     await said.until("ready");
@@ -83,6 +84,10 @@ test("a live command cannot be stopped or watched from a different or unknown bo
       expect(lines.join("\n"), label).toContain(
         "the boot or the pid space its launch was recorded in is not known",
       );
+      // No mark of a stop is left either: nothing was done to the launch.
+      const token = tokenNamed(stops, "call-a");
+      expect(typeof token, label).toBe("string");
+      expect(await Bun.file(`${scene.witness.dir}/signalled/${token}`).exists(), label).toBe(false);
       expect(isProcessRunning(shell.pid), label).toBe(true);
       stops.close();
     }

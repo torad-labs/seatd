@@ -9,7 +9,6 @@ import { loadLocalSwitches } from "./pipe-switch-routes.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { startRelay } from "./pipe-turns.service.ts";
 
-const USAGE_EXIT = 2;
 const NOT_FOUND_EXIT = 127;
 
 function launchFailure(deps: PipeRunDeps, argv: readonly string[], error: unknown): number {
@@ -111,4 +110,4 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
   return await runLocalPlan(deps, input, { plan, isStdoutRelayed });
 }
 
-export { launchFailure, NOT_FOUND_EXIT, runLocal, USAGE_EXIT };
+export { runLocal };

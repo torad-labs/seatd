@@ -109,3 +109,32 @@ rule:
               has:
                 stopBy: end
                 pattern: fchmodSync($FD, $$$)
+---
+id: check-ends-without-exit
+language: TypeScript
+severity: error
+message: Nothing in apps/pipe/src/check ends the process or takes hold of what could; a check run ends by returning its exit code, so every `finally` on the way out runs.
+note: >-
+  `process.exit` skips every `finally` still open: the check's lock, taken around the run and released in a
+  `finally`, was left behind when a signal ended the run by exiting, for the next run to take over as a dead
+  holder's. A signal stops the run; the run then ends, records and returns 130, and the command's entry exits with it.
+  So `process.exit`, `reallyExit` and `abort` are refused however they are reached: by name, by a computed member of
+  `process`, through `process` bound to another name or taken apart (`const { exit } = process`), or imported from
+  `node:process`. `no-runtime-load` refuses `globalThis`, so nothing reaches `process` through it.
+files: ["apps/pipe/src/check/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  any:
+    - pattern: process.exit
+    - pattern: process.reallyExit
+    - pattern: process.abort
+    - kind: subscript_expression
+      has: { field: object, regex: ^process$ }
+    - kind: variable_declarator
+      has: { field: value, regex: ^process$ }
+    - kind: assignment_expression
+      has: { field: right, regex: ^process$ }
+    - kind: import_statement
+      has: { field: source, regex: '^["''](node:)?process["'']$' }

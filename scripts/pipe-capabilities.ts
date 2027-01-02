@@ -3,8 +3,6 @@
 const tables = new Set([
   "BUILT_IN_PROFILES",
   "REFUSALS",
-  // AGY's own name for each of Claude Code's rules about files.
-  "FILE_RULES",
   "wireNames",
   "failureSources",
   "descriptions",
@@ -17,6 +15,7 @@ const tables = new Set([
   "initFields",
   "outgoing",
   "requestIntents",
+  "callbackIntents",
   "ANSWER_KINDS",
   "TARGET_ENTITY_KINDS",
   "incoming",
@@ -29,7 +28,10 @@ const tables = new Set([
   "encoder",
   "CREDENTIAL_KEYS",
   "UNASKED",
-  "carried",
+  "metadata",
+  "supportedHooks",
+  "advisory",
+  "allowedKeys",
   "surfaceKeys",
   "PIPE_ARGS",
   "HOOK_EVENTS",
@@ -37,7 +39,7 @@ const tables = new Set([
 const history = new Set([
   "recipients",
   "stop",
-  "question",
+  "permission",
   "refs",
   "inputIds",
   "outputIds",
@@ -85,20 +87,21 @@ const transportProperties = new Set([
   "frame",
   "isStopped",
   "isClosing",
+  "address",
   "keyboard",
   "ui",
   "write",
   "stage",
   "done",
+  "action",
+  "rows",
+  "length",
+  "isIssued",
   "draft",
 ]);
 const transportCalls = new Set([
   "includes",
-  // Whether the screen, halfway through a drawing, lacks the question an answer is typed at. It looks at the one open
-  // question's address, which goes when the question does, and holds back nothing but that answer.
-  "isBeingDrawn",
   "waitForChange",
-  "spaced",
   "pickerEditor",
   "frame",
   "usesEditor",
@@ -117,24 +120,22 @@ const delegates: ReadonlyMap<string, string> = new Map([
   ],
   [
     "requestModel",
-    "pickerEditor connection.keyboard.usesEditor pickFor connection.keyboard.typeLine connection.observe",
+    "pickerEditor connection.keyboard.usesEditor pickFor setTimeout expirePicker connection.put",
   ],
   [
     "sendInput",
-    // withTypedSkill reads one skill file as the line is sent, and keeps nothing (agy-terminal-context.adapter.ts).
-    "this.keyboard.submit withFiles withTypedSkill this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
+    "this.keyboard.submit this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
   ],
   ["submit", "sendInput"],
   ["deliver", "adapter.dispatch journal.write tell"],
   ["attempt", "journal.write includes tell handoff"],
   [
     "handoff",
-    // A message that waits to be written listens for a Stop, which takes it back. Writing it, or a Stop, ends that.
-    "adapter.writable failed deliver resolve reject signal.addEventListener signal.removeEventListener handoff ready waiting.then stop.detail.push command.parts.join",
+    "adapter.writable failed deliver resolve reject signal.addEventListener signal.removeEventListener handoff ready waiting.then",
   ],
   [
     "bindOperations",
-    "createPrivateJournalDir crypto.randomUUID exchangeJournal relay adapter.bind journal.close attempt takingBack lifetime.abort adapter.ended.then adapter.close send translator.read close",
+    "createPrivateJournalDir crypto.randomUUID exchangeJournal relay adapter.bind journal.close attempt lifetime.abort adapter.ended.then adapter.close send translator.read close",
   ],
 ]);
 

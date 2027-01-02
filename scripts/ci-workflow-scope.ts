@@ -17,6 +17,7 @@ const REGULAR_FILE_MODES: ReadonlySet<string> = new Set(["000000", "100644", "10
  * Excluded on purpose:
  * - `README.md` and `SECURITY.md` (`scripts/version-places.ts`, `security-verb-lists.integration.test.ts`, `export-oss`);
  * - `THIRD_PARTY_NOTICES.md` (`scripts/pack-release.sh`);
+ * - `docs/harness-profiles.md` (`doctor-profiles.policy.integration.test.ts`);
  * - `AGENTS.md` (symlink).
  */
 const UNCONSUMED_PROSE_EXACT: ReadonlySet<string> = new Set([
@@ -41,17 +42,20 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "scripts/agent-checks.ts",
   "scripts/check-changed.ts",
   "scripts/check.ts",
+  "scripts/ci-ownership-tests.ts",
   "scripts/ci-shards-check.ts",
   "scripts/ci-shards-matrix.ts",
   "scripts/ci-shards-wiring.ts",
   "scripts/ci-shards.ts",
   "scripts/folder-path.ts",
+  "scripts/import-graph.ts",
   "scripts/import-paths.ts",
   "scripts/model-sample.ts",
   "scripts/parity.ts",
   "scripts/pre-commit.sh",
   "scripts/root-git.ts",
   "scripts/session-main.sh",
+  "scripts/sweep-acp-model.ts",
   "scripts/test-command.ts",
   "scripts/test-file-times.ts",
   "scripts/test-full.ts",
@@ -98,6 +102,9 @@ interface PullRequestCommits {
 function isUnconsumedProse(path: string): boolean {
   if (UNCONSUMED_PROSE_EXACT.has(path)) {
     return true;
+  }
+  if (path === "docs/harness-profiles.md") {
+    return false;
   }
   return (path.startsWith("docs/") || path.startsWith("wiki/")) && path.endsWith(".md");
 }

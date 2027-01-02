@@ -184,16 +184,6 @@ function isReadablePendingRun(
   }
 }
 
-interface RestoreGate {
-  readonly promise: Promise<void>;
-  clear(): void;
-}
-interface Restorer {
-  waitRestore(id: string): Promise<void> | undefined;
-  finishRestore(id: string): void;
-  restore(): void;
-}
-
 function restorePendingRuns(
   ctx: {
     readonly journal: ReactionStore;
@@ -201,7 +191,7 @@ function restorePendingRuns(
     wake(id: string): void;
   },
   pending: readonly Lifetime[],
-  restoring: Map<string, RestoreGate>,
+  restoring: Map<string, Promise<unknown>>,
 ): void {
   for (const row of pending) {
     ctx.wake(row.run);
@@ -209,13 +199,10 @@ function restorePendingRuns(
     const isPaused =
       row.live !== undefined && ["waiting", "choosing"].includes(ctx.journal.read(row.run).cut.phase);
     if (starting && row.leaseBindings && isPaused) {
-      const gate = Promise.withResolvers<void>();
       const clear = (): void => {
-        if (restoring.delete(row.run)) {
-          gate.resolve();
-        }
+        restoring.delete(row.run);
       };
-      restoring.set(row.run, { promise: gate.promise, clear });
+      restoring.set(row.run, starting.result);
       void starting.result.then(clear, clear);
     }
   }
@@ -225,24 +212,21 @@ function createCoordinatorRestorer(
   ctx: Parameters<typeof restorePendingRuns>[0],
   pending: readonly Lifetime[],
   options: { readonly shouldDefer?: boolean; onRestore(): void },
-): Restorer {
-  const restoring = new Map<string, RestoreGate>();
+): { readonly restoring: Map<string, Promise<unknown>>; restore(): void } {
+  const restoring = new Map<string, Promise<unknown>>();
   let hasRestored = false;
   const restore = (): void => {
-    if (!hasRestored) {
-      hasRestored = true;
-      restorePendingRuns(ctx, pending, restoring);
-      options.onRestore();
+    if (hasRestored) {
+      return;
     }
+    hasRestored = true;
+    restorePendingRuns(ctx, pending, restoring);
+    options.onRestore();
   };
   if (options.shouldDefer !== true) {
     restore();
   }
-  return {
-    waitRestore: (id: string): Promise<void> | undefined => restoring.get(id)?.promise,
-    finishRestore: (id: string): void => restoring.get(id)?.clear(),
-    restore,
-  };
+  return { restoring, restore };
 }
 
 async function waitPendingSingleTimer(
@@ -268,10 +252,33 @@ async function waitPendingSingleTimer(
   return false;
 }
 
+function recordRunFailure(
+  ctx: {
+    readonly rows: Endpoints;
+    readonly host: { readonly signal: AbortSignal; changed(run: string): void };
+  },
+  id: string,
+  options: { readonly error: unknown; readonly isBackground: boolean },
+): void {
+  ctx.host.signal.throwIfAborted();
+  const latest = ctx.rows.read(id);
+  if (latest === undefined) {
+    throw new Error("Unknown endpoint");
+  }
+  ctx.rows.save({ ...latest, fault: String(options.error) });
+  if (latest.live) {
+    ctx.host.changed(id);
+  }
+  if (!options.isBackground) {
+    throw options.error;
+  }
+}
+
 export {
   activeDeadline,
   createCoordinatorRestorer,
   isReadablePendingRun,
+  recordRunFailure,
   registerAbortCleanup,
   scheduleDeadline,
   startRenewal,

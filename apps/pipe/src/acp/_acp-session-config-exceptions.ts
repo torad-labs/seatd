@@ -1,0 +1,43 @@
+import type { LaunchFlags } from "./_acp-model-config.ts";
+import type { Trace } from "./_acp-model-trace.ts";
+import { isLaunchFlagAnswer } from "./_acp-session-config-conditions.ts";
+import type { Invariant } from "./_acp-session-invariants.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
+
+/*
+ * The model picker's known violations, judged (`_acp-session-model-exceptions.ts` says how an exception is read).
+ */
+
+interface Exception {
+  readonly invariant: Invariant;
+  readonly subject: string;
+  readonly verdict: "intended" | "defect";
+  readonly why: string;
+  /** The translator's functions that decide it. */
+  readonly cite: string;
+  /** Whether, in this run, the violation about this request or message is the known one. */
+  holdsFor(trace: Trace, about: string | undefined): boolean;
+  /** The shortest sequence that shows it; a test checks it still does. */
+  readonly minimal: readonly ModelOp[];
+  /** What Desktop launched that sequence with, when not the default. */
+  readonly flags?: LaunchFlags;
+}
+
+const CONFIG_EXCEPTIONS: readonly Exception[] = [
+  {
+    invariant: "no answer claims a model or an effort agy refused or does not hold",
+    subject: "a change answered before initialize, which agy then refused",
+    verdict: "intended",
+    why:
+      "Before initialize no agy runs and none is started. A model or effort Desktop sends then is kept for the " +
+      "open to come and answered success at once, as the launch's own flags are (applyWithoutAgent). When agy " +
+      "then refuses the model, the open fails, and each message and settings read says so. When it refuses the " +
+      "effort, the session stops holding and reporting it. Answering only once agy took it is the owner's call.",
+    cite: "applyWithoutAgent, applyInitialConfig, openAndAdoptLiveSession",
+    holdsFor: isLaunchFlagAnswer,
+    minimal: [{ kind: "set_model", isOffered: false, pick: 0 }, { kind: "initialize" }],
+  },
+];
+
+export type { Exception };
+export { CONFIG_EXCEPTIONS };

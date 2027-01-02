@@ -12,10 +12,10 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { PeerWireMessage } from "./acp-peer.types.ts";
+import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { openAcpPeerSocket } from "./acp-peer-socket.adapter.ts";
 
 const PID = 23_456;
-const FALLBACK = "uds:/fallback.sock";
 const MODE_RANGE = 0o1000;
 const OWNER_DIR_MODE = 0o700;
 const OWNER_FILE_MODE = 0o600;
@@ -95,35 +95,6 @@ test("only authenticated, in-budget messages enqueue, whether terminated by newl
   }
 });
 
-test("a peer's words are read from any shape of its frame, and a line that is none of them changes nothing", async () => {
-  const world = await scene();
-  const inbox = await world.open();
-  try {
-    const auth = await validPeerAuth(inboxKeyPath(world.root, PID, world.path));
-    const wrapped = `<cross-session-message from="${FALLBACK}" from-name="owner">\nhel`;
-    const content = [
-      { type: "text", text: wrapped },
-      { type: "image", text: "ignored" },
-      { type: "text", text: "lo\n</cross-session-message>" },
-    ];
-    await sendPeerLines(world.path, [
-      auth,
-      "not a frame",
-      JSON.stringify({ type: "user", message: 7 }),
-      JSON.stringify({ type: "user", from: "uds:/sender.sock", message: { content } }),
-      JSON.stringify({ type: "user", message: { content } }),
-      "",
-    ]);
-    await waitUntil(() => world.messages.length >= 2);
-    expect(world.messages).toMatchObject([
-      { text: "hello", address: "uds:/sender.sock", name: "owner" },
-      { text: "hello", address: FALLBACK, name: "owner" },
-    ]);
-  } finally {
-    await inbox?.close();
-  }
-});
-
 test("a private socket parent or inbox key cannot be substituted by a symlink", async () => {
   const world = await scene();
   const other = `${world.root}/other`;
@@ -139,6 +110,34 @@ test("a private socket parent or inbox key cannot be substituted by a symlink", 
   expect(await world.open()).toBeUndefined();
   expect(await Bun.file(target).text()).toBe("untouched");
   expect(peerPathExists(world.path)).toBe(false);
+});
+
+test("leaves Splice’s outbound credentials untouched and mints a separate inbox key", async () => {
+  const world = await scene();
+  const keyFile = `${world.root}/outbound.key`;
+  await Bun.write(keyFile, "outbound fixture");
+  const inbox = await openAcpPeerInbox(
+    Object.fromEntries([
+      ["XDG_RUNTIME_DIR", world.root],
+      ["SPLICE_PEER_NAME", "hook-peer"],
+      ["SPLICE_PEER_KEY_FILE", keyFile],
+    ]),
+    {
+      pid: PID,
+      sessionsDir: `${world.root}/sessions`,
+      enqueue: (): void => {
+        /* No frame needed to check the launch identity. */
+      },
+      log: (): void => undefined,
+    },
+  );
+  try {
+    expect(inbox?.socketPath).toBe(world.path);
+    expect(await validPeerAuth(inboxKeyPath(world.root, PID, world.path))).not.toContain("outbound fixture");
+  } finally {
+    await inbox?.close();
+  }
+  expect(await Bun.file(keyFile).text()).toBe("outbound fixture");
 });
 
 const IDLE_CONNECTIONS = 4;

@@ -1,15 +1,19 @@
+import type { JsonValue } from "./acp.types.ts";
+import { isJsonRecord, stringField } from "./acp-json.policy.ts";
 import type { AgyCommand } from "./acp-skills.types.ts";
 
 /*
  * A Claude skill or command typed as `/name args` in an `agy` session, expanded the way Claude Code expands one: the
  * command's name and arguments, the skill's folder (so relative `scripts/` and `references/` paths resolve), then its
  * body with `$ARGUMENTS` filled in. `/login` and `/splice:login` never expand, whatever a local command of that name
- * says. The body is read when the line is sent (`claude-typed-skill.adapter.ts`). What expands is what the person
- * typed, before the files sent with it are named, so an attached file can never stand in for the typed text.
+ * says. The body is the one discovery read; `reload_skills` reads them again. What expands is what the user typed
+ * (Desktop's content as sent), decided before attachments are rewritten into prompt blocks, so an attached file can
+ * never stand in for the typed text.
  *
  * A project's skill whose document lies outside the project carries no body (`unaccountedFile`), and answers with one
  * line saying the document was not sent, so `agy`'s side of the transcript shows why the skill did nothing. The line
- * names no path: telling the model would aim its own read at the file the index refuses to name.
+ * names no path: where the document is belongs in Desktop's menu, where the person decides, and telling the model
+ * would aim its own read at the file the index refuses to name.
  */
 
 const INVOCATION = /^\/(?<name>\S+)(?:\s+(?<args>[\s\S]*))?$/u;
@@ -19,7 +23,8 @@ const INVOCATION = /^\/(?<name>\S+)(?:\s+(?<args>[\s\S]*))?$/u;
  */
 const OUTER_LINE_ENDS = /^[\r\n]+|(?<![\r\n])[\r\n]+$/gu;
 const ARGUMENTS_MARK = "$ARGUMENTS";
-const NOT_SENT = "This skill's document lies outside this project, so it was not sent.";
+const NOT_SENT =
+  "This skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.";
 
 /** The commands answered before skills are looked at, which no local command of the same name takes over. */
 const RESERVED_NAMES: ReadonlySet<string> = new Set(["login", "splice:login"]);
@@ -46,14 +51,6 @@ function promptOf(command: AgyCommand, args: string, body: string): string {
   return `${header.join("\n")}\n\n${filled}`.trimEnd();
 }
 
-/** The name a typed `/name args` asks for, or `undefined` when the text is no such line or names a reserved command. */
-function typedNameOf(text: string): string | undefined {
-  const name = INVOCATION.exec(text.trim())?.groups?.name;
-  if (name === undefined || RESERVED_NAMES.has(name)) {
-    return undefined;
-  }
-  return name;
-}
 /**
  * The prompt text a typed `/name args` becomes, or `undefined` when it names no discovered skill or command, or its
  * body could not be read at discovery.
@@ -78,4 +75,33 @@ function skillPromptOf(text: string, commands: readonly AgyCommand[]): string | 
   return promptOf(command, args, command.body);
 }
 
-export { skillPromptOf, typedNameOf };
+/**
+ * Desktop's message content with a typed skill expanded where the user typed it: a string as itself, or the first
+ * text block of a list of blocks (its other fields and every block around it kept). Content of any other shape,
+ * and text that names nothing, passes through untouched.
+ */
+function expandedContentOf(
+  content: JsonValue | undefined,
+  commands: readonly AgyCommand[],
+): JsonValue | undefined {
+  if (typeof content === "string") {
+    return skillPromptOf(content, commands) ?? content;
+  }
+  if (!Array.isArray(content)) {
+    return content;
+  }
+  const at = content.findIndex((entry) => isJsonRecord(entry) && stringField(entry, "type") === "text");
+  const block = content[at];
+  if (!isJsonRecord(block)) {
+    return content;
+  }
+  const expanded = skillPromptOf(stringField(block, "text") ?? "", commands);
+  if (expanded === undefined) {
+    return content;
+  }
+  const blocks = [...content];
+  blocks[at] = { ...block, text: expanded };
+  return blocks;
+}
+
+export { expandedContentOf, skillPromptOf };

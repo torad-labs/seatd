@@ -25,6 +25,7 @@ import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 /** A stop given this long always sees a command end that does end, and answers as soon as it has. */
 const UNTIL_SEEN_MS = 60_000;
 /** A stop given this long answers a command that does not end as still running, at once. */
@@ -36,7 +37,7 @@ function stopsOf(scene: Scene, observeMs: number): WitnessLaunches {
 }
 
 test("a stop by the native alias stops the command agy made of the call", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-stop-2", SERVE);
     const result = await stopNamed(stopsOf(scene, UNTIL_SEEN_MS), `${CONVERSATION}/task-${STEP}`);
     expect(result.outcome).toBe("stopped");
@@ -47,7 +48,7 @@ test("a stop by the native alias stops the command agy made of the call", async 
 });
 
 test("an ambiguous alias leaves both commands running; a stop by id and its replay affect only that call", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const older = await serving(scene, "call-twin-1", SERVE);
     const newer = await serving(scene, "call-twin-2", SERVE);
     const stops = stopsOf(scene, UNTIL_SEEN_MS);
@@ -66,7 +67,7 @@ test("an ambiguous alias leaves both commands running; a stop by id and its repl
 });
 
 test("a command is stopped only when every process of its group has ended, not its shell alone", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const command = "sleep 60 & echo $!; echo ready; wait";
     const child = await launchCall(scene, { callId: "call-group", command });
     const endGroup = ownGroup(process, child);
@@ -88,7 +89,7 @@ test("a command that cleans up after the signal ends late, by itself, and the st
   const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-stop-late-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   try {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       const go = `${folder}/go`;
       const command = `trap 'while [ ! -e ${go} ]; do sleep 0.02; done; exit 0' TERM; echo ready; while :; do sleep 0.05; done`;
       const child = await serving(scene, "call-late", command);
@@ -113,7 +114,7 @@ test("a command that cleans up after the signal ends late, by itself, and the st
 });
 
 test("a second and a third stop of a command still running signal it no more, and wait on the same exit", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const child = await launchCall(scene, { callId: "call-twice", command: COUNTING });
     const endGroup = ownGroup(process, child);
     try {

@@ -184,11 +184,9 @@ function isGatedElsewhere(text: string): boolean {
   const others = ["linux", "darwin"].filter((name) => name !== process.platform);
   return others.some((other) => {
     const block = `\ntestsOn("${other}"`;
-    // Taken by path (`../_linux-tests.ts`) or from the package (`@seatd/host/_linux-tests`).
-    const taken = new RegExp(
-      `^import \\{(?<names>[^}]*)\\} from "[^"]*/_${other}-tests(?:\\.ts)?"`,
-      "mu",
-    ).exec(text);
+    const taken = new RegExp(`^import \\{(?<names>[^}]*)\\} from "[^"]*/_${other}-tests\\.ts"`, "mu").exec(
+      text,
+    );
     if (taken === null && !text.includes(block)) {
       return false;
     }

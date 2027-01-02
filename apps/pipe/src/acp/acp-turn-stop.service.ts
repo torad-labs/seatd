@@ -37,8 +37,8 @@ import {
 /*
  * The turn drawer's tracked tasks as the session asks of them: Desktop's `stop_task` (what the named task is, the
  * mark of a stop not yet seen to take effect, its end as stopped once the session saw it stopped, the stop made of a
- * subagent, whose end only `agy` can confirm, and the rows listed again after a stop that ended
- * nothing), backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
+ * subagent, whose end only `agy` can confirm, and the rows listed again after a stop that ended nothing,
+ * `acp-session-stop.service.ts`), backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
  *
  * Once a stop is made of a subagent, only the driver ends its row, and no report read from the parent's transcript
  * does (`acp-subagent-cancel.service.ts`).

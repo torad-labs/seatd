@@ -1,0 +1,292 @@
+import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
+import { updateRecord } from "./_acp-agent-surface-rows.ts";
+import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
+import { END_TURN, PROMPT_ANSWERS } from "./_acp-model-answers.ts";
+import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { askPerson, withdrawAsk } from "./_acp-model-questions.ts";
+import { readNext } from "./_acp-model-reads.ts";
+import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
+import {
+  closeInput,
+  deliverAnswers,
+  exitAgent,
+  finishPrompt,
+  type ModelWorld,
+  speakingLaunch,
+  startModelSession,
+} from "./_acp-model-world.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+
+/*
+ * Applies the model's operations to one session. Everything Desktop and `agy` send is logged in the world's trace
+ * before it is sent, so the invariants see each request, message and streamed text in its place.
+ */
+
+/** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
+const SAID_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+
+interface ModelRun {
+  readonly world: ModelWorld;
+  /** The uuids of the messages Desktop sent, so it can withdraw one. */
+  readonly messages: string[];
+  /** The control requests Desktop sent, so it can send one again. */
+  readonly controls: { readonly id: string; readonly request: JsonRecord }[];
+  serial: number;
+}
+
+function startModelRun(flags?: LaunchFlags, extras?: Parameters<typeof startModelSession>[1]): ModelRun {
+  return {
+    world: startModelSession(flags, extras),
+    messages: [],
+    controls: [],
+    serial: 0,
+  };
+}
+
+function nextSerial(run: ModelRun): number {
+  run.serial += 1;
+  return run.serial;
+}
+
+function sendControlAs(run: ModelRun, id: string, request: JsonRecord): void {
+  run.controls.push({ id, request });
+  run.world.trace.push({ kind: "control", id, request });
+  run.world.stdin.push(controlLine(id, request));
+}
+
+function sendControl(run: ModelRun, request: JsonRecord): void {
+  sendControlAs(run, `desktop-${nextSerial(run)}`, request);
+}
+
+/** Question cards the translator sent that Desktop has not answered yet, cancelled ones included. */
+function openCards(run: ModelRun): readonly JsonRecord[] {
+  const answered = new Set<string>();
+  for (const event of run.world.trace) {
+    if (event.kind === "card_answer") {
+      answered.add(event.id);
+    }
+  }
+  return framesOf(run.world.trace).filter((line) => {
+    const id = cardIdOf(line);
+    return id !== undefined && !answered.has(id);
+  });
+}
+
+/** What a person allowing the card sends back: its own input, and a question card's first choice for each question. */
+function allowedInput(card: JsonRecord | undefined): JsonRecord {
+  const input = recordField(card, "input") ?? {};
+  if (stringField(card, "tool_name") !== "AskUserQuestion") {
+    return input;
+  }
+  const answers: Record<string, string> = {};
+  for (const question of arrayField(input, "questions").filter(isJsonRecord)) {
+    const [first] = arrayField(question, "options").filter(isJsonRecord);
+    const text = stringField(question, "question");
+    const label = stringField(first, "label");
+    if (text !== undefined && label !== undefined) {
+      answers[text] = label;
+    }
+  }
+  return { ...input, answers };
+}
+
+/** Desktop's success answer to the request `id`. */
+function successFor(id: string, body: JsonRecord): JsonRecord {
+  return wireObject([
+    ["subtype", "success"],
+    ["request_id", id],
+    ["response", body],
+  ]);
+}
+
+function answerCard(run: ModelRun, op: Extract<ModelOp, { readonly kind: "answer" }>): void {
+  const cards = openCards(run);
+  const card = cards[op.pick % Math.max(1, cards.length)];
+  const id = stringField(card, "request_id");
+  if (id === undefined) {
+    return;
+  }
+  let decision: JsonRecord = { behavior: "deny", message: "No." };
+  if (op.isAllowed) {
+    decision = { behavior: "allow", updatedInput: allowedInput(recordField(card, "request")) };
+  }
+  run.world.trace.push({ kind: "card_answer", id });
+  run.world.stdin.push({ type: "control_response", response: successFor(id, decision) });
+}
+
+function sendMessage(run: ModelRun, priority: "later" | undefined): void {
+  const uuid = `user-${nextSerial(run)}`;
+  run.messages.push(uuid);
+  run.world.trace.push({ kind: "user", uuid, priority });
+  const message = { role: "user", content: messageText(uuid) };
+  run.world.stdin.push({ type: "user", uuid, message, ...(priority !== undefined && { priority }) });
+}
+
+/**
+ * Desktop asks about a message it sent, picked from those it sent: withdrawing it, or Send now on it, picked counting
+ * back from the latest, as a person presses it on the message still waiting.
+ */
+function askAboutMessage(run: ModelRun, at: number, request: JsonRecord): void {
+  const uuid = run.messages.at(at % Math.max(1, run.messages.length)) ?? "user-none";
+  sendControl(run, { ...request, ...wireObject([["message_uuid", uuid]]) });
+}
+
+function drainRequest(canInterrupt: boolean): JsonRecord {
+  if (canInterrupt) {
+    return { subtype: TRANSLATOR_DRAIN, canInterrupt: true };
+  }
+  return { subtype: TRANSLATOR_DRAIN };
+}
+
+/** The model a picker operation names: one of the roster's, or one it does not offer. */
+function pickedModel(op: Extract<ModelOp, { readonly kind: "set_model" }>): string {
+  if (!op.isOffered) {
+    return UNOFFERED_MODEL;
+  }
+  return OFFERED_MODELS[op.pick % OFFERED_MODELS.length]?.desktop ?? UNOFFERED_MODEL;
+}
+
+/** Desktop's effort push: `effortLevel`, with the session's Ultracode setting beside it when it has one. */
+function effortSettingsOf(op: Extract<ModelOp, { readonly kind: "effort" }>): JsonRecord {
+  if (op.ultracode === undefined) {
+    return { effortLevel: op.level };
+  }
+  return { effortLevel: op.level, ultracode: op.ultracode };
+}
+
+/** The model and effort pickers, and the settings read; false for any other operation. */
+function applyPicker(run: ModelRun, op: ModelOp): boolean {
+  if (op.kind === "set_model") {
+    sendControl(run, { subtype: "set_model", model: pickedModel(op) });
+  } else if (op.kind === "effort") {
+    sendControl(run, { subtype: "apply_flag_settings", settings: effortSettingsOf(op) });
+  } else if (op.kind === "get_settings") {
+    sendControl(run, { subtype: "get_settings" });
+  } else {
+    return false;
+  }
+  return true;
+}
+
+/** The operations that are a control request of Desktop's; false for any other. */
+function applyControl(run: ModelRun, op: ModelOp): boolean {
+  if (op.kind === "initialize") {
+    sendControl(run, { subtype: "initialize" });
+  } else if (op.kind === "control") {
+    sendControl(run, requestBodyForSubtype(op.subtype));
+  } else if (op.kind === "drain") {
+    sendControl(run, drainRequest(op.canInterrupt));
+  } else if (op.kind === "control_again") {
+    const again = run.controls[op.pick % Math.max(1, run.controls.length)];
+    if (again !== undefined) {
+      sendControlAs(run, again.id, again.request);
+    }
+  } else if (op.kind === "mode") {
+    sendControl(run, { subtype: "set_permission_mode", mode: op.mode });
+  } else if (op.kind === "interrupt") {
+    sendControl(run, { subtype: "interrupt" });
+  } else {
+    return applyPicker(run, op);
+  }
+  return true;
+}
+
+function applyDesktop(run: ModelRun, op: ModelOp): void {
+  const { stdin } = run.world;
+  if (applyControl(run, op)) {
+    return;
+  }
+  if (op.kind === "user") {
+    sendMessage(run, op.priority);
+  } else if (op.kind === "cancel_message") {
+    askAboutMessage(run, op.pick, { subtype: "cancel_async_message" });
+  } else if (op.kind === "send_now") {
+    askAboutMessage(run, -1 - op.pick, { subtype: "update_queued_message", priority: "now" });
+  } else if (op.kind === "answer") {
+    answerCard(run, op);
+  } else if (op.kind === "answer_unknown") {
+    stdin.push({ type: "control_response", response: successFor(`nobody-${nextSerial(run)}`, {}) });
+  } else if (op.kind === "unknown_type") {
+    stdin.push({ type: "future_line_type", detail: "a line type no version of Desktop sends" });
+  } else if (op.kind === "malformed") {
+    stdin.pushText('{"type":"user","message":');
+  } else if (op.kind === "close_input") {
+    closeInput(run.world);
+  }
+}
+
+/** An update; one that streams text carries words no other update in the run carries. */
+function updateSaid(run: ModelRun, launch: number, kind: string): JsonRecord {
+  const update = updateRecord(kind);
+  run.world.trace.push({ kind: "update", launch, update: kind });
+  if (!SAID_UPDATES.has(kind)) {
+    return update;
+  }
+  const text = `[said ${nextSerial(run)}]`;
+  run.world.trace.push({ kind: "said", launch, text });
+  return { ...update, content: { type: "text", text } };
+}
+
+/** What `agy` tells or asks once it can speak. */
+function speak(run: ModelRun, op: ModelOp): void {
+  const { trace, reads } = run.world;
+  const launch = speakingLaunch(run.world);
+  if (launch === undefined) {
+    return;
+  }
+  if (op.kind === "read") {
+    readNext(reads, trace, { launch: launch.index, isCut: op.isCut });
+  } else if (op.kind === "update") {
+    launch.agent.emit(updateOf(updateSaid(run, launch.index, op.update)));
+  } else if (op.kind === "withdraw") {
+    withdrawAsk(trace, launch, op.pick);
+  } else if (op.kind === "ask") {
+    askPerson(trace, launch, { id: `ask-${nextSerial(run)}`, ask: op.ask, isUnread: op.isUnread });
+  }
+}
+
+function applyAgent(run: ModelRun, op: ModelOp): void {
+  if (op.kind === "finish") {
+    finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
+  } else if (op.kind === "exit") {
+    exitAgent(run.world);
+  } else if (op.kind === "deliver") {
+    deliverAnswers(run.world);
+  } else if (op.kind === "start") {
+    run.world.canStart = op.canStart;
+  } else if (op.kind === "slow_open") {
+    run.world.isOpenSlow = op.isSlow;
+  } else {
+    speak(run, op);
+  }
+}
+
+const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
+  "update",
+  "read",
+  "ask",
+  "withdraw",
+  "finish",
+  "deliver",
+  "exit",
+  "start",
+  "slow_open",
+]);
+
+/** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */
+function applyOp(run: ModelRun, op: ModelOp): void {
+  if (op.kind === "advance") {
+    run.world.timer.advance(op.milliseconds);
+  } else if (AGENT_OPS.has(op.kind)) {
+    applyAgent(run, op);
+  } else if (!run.world.isInputClosed) {
+    applyDesktop(run, op);
+  }
+}
+
+export type { ModelRun };
+export { applyOp, openCards, startModelRun };

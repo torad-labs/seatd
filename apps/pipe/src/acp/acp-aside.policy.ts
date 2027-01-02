@@ -2,11 +2,15 @@ import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 
 /*
- * What a session asks of an `agy` beside its own: the words of the question or the title
+ * What a session asks of an `agy` beside its own (`acp-aside.service.ts`): the words of the question or the title
  * asked for, and the mark of the folder that `agy` runs in, by which the `--sync-agy` mirror leaves the conversation
  * out of the person's project list (`agy-mirror-workspace.adapter.ts`).
  */
 
+const ASIDE_WORKSPACE_MARK = ".seatd-aside";
+const ASIDE_WORKSPACE_MARK_TEXT = new TextEncoder().encode(
+  "A seatd-pipe session asked agy something aside here. seatd-pipe --sync-agy copies no conversation from it.\n",
+);
 const MAX_TITLE_CHARS = 80;
 const AROUND_TITLE = /^[\s"'`*#]+|[\s"'`*.]+$/gu;
 
@@ -63,4 +67,11 @@ function titleIn(reply: string): string | undefined {
   return undefined;
 }
 
-export { sideHistoryOf, sideQuestionWords, titleIn, titleWords };
+export {
+  ASIDE_WORKSPACE_MARK,
+  ASIDE_WORKSPACE_MARK_TEXT,
+  sideHistoryOf,
+  sideQuestionWords,
+  titleIn,
+  titleWords,
+};

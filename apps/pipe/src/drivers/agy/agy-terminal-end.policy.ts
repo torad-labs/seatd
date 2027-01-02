@@ -1,57 +1,103 @@
-import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
-/** Who an answer is for that AGY began by itself: nobody. */
-const UNASKED = "";
-/** What AGY answers: an input, or news of its own, as when a command it left running has ended. */
-function opensAnswer(row: JsonRecord): boolean {
-  return row.type === "USER_INPUT" || row.type === "SYSTEM_MESSAGE";
-}
-
-/**
- * Whether AGY is in the middle of an answer by the newest row of its record: it called a tool, or has the result. That
- * it made the chat shorter says nothing of it, which it also does before it starts an answer.
- */
-function isMidAnswer(rows: readonly JsonRecord[]): boolean {
-  const newest = rows.findLast((row) => row.type !== "CHECKPOINT");
-  if (newest === undefined || opensAnswer(newest)) {
-    return false;
-  }
-  return newest.type !== "PLANNER_RESPONSE" || arrayField(newest, "tool_calls").length > 0;
-}
-
-/** Whether AGY's Stop is the end of what it stops: the chat's own answer, also while work it left running goes on. */
-function terminalHook(run: AgyHookRun): boolean {
+// Only the actual owner Stop observation can pair with a hooked planner.
+// It may precede the transcript. PreInvocation supplies no completion evidence.
+type Stop = Pick<AgyHookRun, "step" | "termination"> & {
+  readonly finalModelOutput?: string | undefined;
+  readonly lastUserInput?: string | undefined;
+};
+function terminalHook(
+  run: AgyHookRun,
+): run is AgyHookRun & { readonly termination: "natural" | "failed" | "cancelled" | "custom_hook" } {
   return (
     run.event === "Stop" &&
-    (run.isIdle || run.root === run.conversation) &&
+    run.isIdle &&
     run.termination !== undefined &&
-    run.termination !== "continuing"
+    run.termination !== "other" &&
+    run.termination !== "absent"
   );
 }
-// Up to the last end mark: the message may have one in it.
-const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*)\n<\/USER_REQUEST>(?:\n|$)/u;
-/** What the person sent, without what AGY wrote around it. */
-function explicitInput(row: JsonRecord): string | undefined {
-  if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {
-    return;
+function stopEvidence(run: AgyHookRun, owner: string | undefined, native?: JsonRecord): Stop | undefined {
+  if (run.root === owner && run.conversation === owner && terminalHook(run)) {
+    return {
+      step: run.step,
+      termination: run.termination,
+      finalModelOutput: stringField(native, "finalModelOutput"),
+      lastUserInput: stringField(native, "lastUserInput"),
+    };
   }
-  return USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
+  return undefined;
 }
-/** AGY made the chat's history shorter, as it was told to. Its Stop then names a reason of its own, and no answer. */
-function isShortened(rows: readonly JsonRecord[], step: number, command: string): boolean {
-  const input = rows.find((row) => row.step_index === step);
-  return input !== undefined && explicitInput(input)?.split(" ")[0] === command;
+// A failed invocation can end without a planner row. Require its exact
+// index or the step immediately after the input. A gap could hide a new input.
+function addressesFailure(rows: readonly JsonRecord[], input: number, end: number | undefined): boolean {
+  return end === undefined || end === input + 1 || rows.some((r) => r.step_index === end);
 }
-/** What AGY said last in answer to the input at `step`: nothing while it still calls tools, or wrote no words. */
+
+// A Stop without a step can also identify a reply by the owner's
+// finalModelOutput or lastUserInput. Compare only within this observation.
+function matchesLast(
+  rows: readonly JsonRecord[],
+  kind: string,
+  match: (row: JsonRecord) => boolean,
+): boolean {
+  const records = rows.filter((r) => r.type === kind);
+  const matches = records.filter(match);
+  return matches.length === 1 && matches[0] === records.at(-1);
+}
+// AGY appends local metadata outside USER_REQUEST. Stop.lastUserInput carries only the original text.
+const NATIVE_NOTE =
+  /^\n<ADDITIONAL_METADATA>\n[^<>\r\n]+\n<\/ADDITIONAL_METADATA>(?:\n<USER_SETTINGS_CHANGE>\n[^<>\r\n]+\n<\/USER_SETTINGS_CHANGE>)?$/u;
+
+function matchesInput(row: JsonRecord, body: string, wrapped: string): boolean {
+  const content = stringField(row, "content");
+  if (content === body || content === wrapped) {
+    return true;
+  }
+  return (
+    row.source === "USER_EXPLICIT" &&
+    row.status === "DONE" &&
+    row.isTruncated !== true &&
+    typeof content === "string" &&
+    content.startsWith(wrapped) &&
+    NATIVE_NOTE.test(content.slice(wrapped.length))
+  );
+}
+
+function identifiesInput(rows: readonly JsonRecord[], stop: Stop): boolean {
+  const body = stop.lastUserInput;
+  if (body !== undefined && body !== "") {
+    const wrapped = `<USER_REQUEST>\n${body}\n</USER_REQUEST>`;
+    return matchesLast(rows, "USER_INPUT", (row) => matchesInput(row, body, wrapped));
+  }
+  return rows.filter((row) => row.type === "USER_INPUT").length === 1;
+}
+function replyStep(rows: readonly JsonRecord[], stop: Stop | undefined): number | undefined {
+  if (stop && stop.step === undefined) {
+    const output = stop.finalModelOutput;
+    if (stop.termination === "natural" && output !== undefined && output !== "") {
+      if (!matchesLast(rows, "PLANNER_RESPONSE", (row) => row.content === output)) {
+        return;
+      }
+    } else if (!identifiesInput(rows, stop)) {
+      return;
+    }
+  }
+  const step = rows.findLast((r) => r.type === "USER_INPUT")?.step_index;
+  if (typeof step === "number" && (stop?.step === undefined || step < stop.step)) {
+    return step;
+  }
+}
 function plannerEnd(
   rows: readonly JsonRecord[],
   step: number,
-): { response: string; model: JsonRecord[string]; step: number } | undefined {
+  stop: Stop | undefined,
+  isTerminalIdle: boolean,
+): { response: string; model: JsonRecord[string]; step: number; source: string } | undefined {
   // Never walk backwards past a new user record, tool call or partial planner.
   const last = rows.findLast((row) => row.type === "USER_INPUT" || row.type === "PLANNER_RESPONSE");
-  const response = stringField(last, "content")?.trim() ?? "";
   if (
     last?.type !== "PLANNER_RESPONSE" ||
     last.source !== "MODEL" ||
@@ -59,35 +105,35 @@ function plannerEnd(
     typeof last.step_index !== "number" ||
     last.step_index <= step ||
     arrayField(last, "tool_calls").length > 0 ||
-    response === ""
+    (last.tool_calls !== undefined &&
+      last.tool_calls !== null &&
+      !(Array.isArray(last.tool_calls) && last.tool_calls.every(isJsonRecord)))
   ) {
-    return undefined;
+    return;
   }
-  return { response, model: last.model, step: last.step_index };
+  const response = stringField(last, "content")?.trim();
+  if (!response) {
+    return;
+  }
+  if (stop) {
+    if (stop.termination !== "natural" || (stop.step !== undefined && stop.step !== last.step_index)) {
+      return;
+    }
+  } else if (!isTerminalIdle) {
+    return;
+  }
+  let selectedSource: "stop_and_planner" | "terminal_and_planner";
+  if (stop) {
+    selectedSource = "stop_and_planner";
+  } else {
+    selectedSource = "terminal_and_planner";
+  }
+  return {
+    response,
+    model: last.model,
+    step: last.step_index,
+    source: selectedSource,
+  };
 }
 
-/**
- * What a hook said when it refused the input at `step` and ended the turn: AGY records the words as an error of its own
- * hook runner's, which its notes on a failed try of its own are not.
- */
-function hookRefusal(rows: readonly JsonRecord[], step: number): string | undefined {
-  const refusal = rows.findLast(
-    (row) =>
-      row.type === "ERROR_MESSAGE" &&
-      row.source === "SYSTEM_SDK" &&
-      typeof row.step_index === "number" &&
-      row.step_index > step,
-  );
-  return stringField(refusal, "error");
-}
-
-export {
-  explicitInput,
-  hookRefusal,
-  isMidAnswer,
-  isShortened,
-  opensAnswer,
-  plannerEnd,
-  terminalHook,
-  UNASKED,
-};
+export { addressesFailure, plannerEnd, replyStep, type Stop, stopEvidence, terminalHook };

@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { starterBuildEntry } from "@seatd/protocol/build-identity";
 import { endOwned, ownChild, ownFolder } from "../acp/_acp-owned-processes.ts";
-import { AGY_PROFILE } from "../adapters/agy-state/agy-paths.policy.ts";
-import { fixture } from "../adapters/host-files/_native-fixture.ts";
 
 /*
  * After an install, a launcher that kept running starts its next translator from the new build, which says so on the
@@ -19,15 +17,12 @@ const LAUNCHER = starterBuildEntry({ ...OWN_BUILD, kind: "built", bun: Bun.versi
 
 /**
  * Starts the translator once its stdin has ended, by when the test has done with its stderr, so a translator that
- * starts ends at once with 0. Its home is the test's own, with what a translator looks for before it reads anything:
- * AGY's profile, and the screen library's place. Its agent is a shell, and is never started.
+ * starts ends at once with 0. Its home is the test's own and its agent a shell: under the real home, a translator of
+ * the real agent may start that agent's check on its own (`check-trigger.adapter.ts`).
  */
 function started(mode: string, agent: string): Bun.Subprocess<"pipe", "ignore", "pipe"> {
   const home = `/tmp/seatd-starter-build-${crypto.randomUUID()}`;
   ownFolder(home);
-  fixture.mkdirSync(`${home}/${AGY_PROFILE}`, { recursive: true });
-  fixture.mkdirSync(`${home}/.local/lib/seatd`, { recursive: true });
-  fixture.writeFileSync(`${home}/.local/lib/seatd/libseatd_screen.so`, "");
   const script = `
     const { runPipeEntry } = await import(${JSON.stringify(ENTRY)});
     await Bun.stdin.text();

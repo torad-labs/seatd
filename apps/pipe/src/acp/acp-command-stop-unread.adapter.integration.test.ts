@@ -14,6 +14,7 @@ import { endOwned } from "./_acp-owned-processes.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 const CALL = "call-unread-record";
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
@@ -53,7 +54,7 @@ const STAND_INS: readonly StandIn[] = [
 test.each(STAND_INS)(
   "a Stop of a command whose launch record $label is answered that the command is not identified, starts no watch and sends nothing; with the record as written again, it signals the command once",
   async (standIn) => {
-    await inScene(async (scene) => {
+    await inScene(PLAIN, async (scene) => {
       const child = await launchCall(scene, { callId: CALL, command: countingCommand(probeOf(scene)) });
       const said = heard(child);
       await said.until("ready");

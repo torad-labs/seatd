@@ -1,23 +1,23 @@
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
-import { PIPE_EXEC_FLAG } from "@seatd/protocol/pipe-exec";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
-import { runPipeStatus } from "./adapters/host-files/pipe-builds.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
+import { runCheckCommand } from "./check/check-command.adapter.ts";
+import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
+import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
+import { startCheckOnAgentChange } from "./check/check-trigger.adapter.ts";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
-import { pipeEscape, pipeHost, runExecCommand } from "./composition/platform.ts";
+import { pipeEscape, pipeHost } from "./composition/platform.ts";
 import { runStdio, runStdioOwner } from "./drivers/program-stdio.adapter.ts";
 import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
   AGY_MODE_FLAG,
-  CLAUDE_HOOK_FLAG,
   CODEX_MODE_FLAG,
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
-import { SEATLESS_MODE_FLAG } from "./pipe/pipe-seatless-options.policy.ts";
 import { starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
 import { checkLivePipe } from "./stream/pipe-live-check.service.ts";
@@ -124,7 +124,10 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     return utility;
   }
   if (args[0] === CHECK_FLAG) {
-    return runPipeStatus(args.slice(1));
+    return await runCheckCommand(args.slice(1));
+  }
+  if (args[0] === CHECK_RECORD_FLAG) {
+    return await runCheckRecorder(args.slice(1));
   }
   if (args[0] === ACP_LAUNCH_HOOK_FLAG) {
     return await pipeBindings.runAcpLaunchHook(args.slice(1));
@@ -132,11 +135,8 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   if (args[0] === ACP_LAUNCH_START_FLAG) {
     return pipeBindings.runAcpLaunchStart(args.slice(1));
   }
-  if (args[0] === CLAUDE_HOOK_FLAG) {
-    return await pipeBindings.runClaudeHook();
-  }
-  if (args[0] === "--managed-v2" || args[0] === SEATLESS_MODE_FLAG) {
-    // Already placed, by the daemon or by the program that started it. Never escape this supervisor's scope.
+  if (args[0] === "--managed-v2") {
+    // Already placed by the daemon. Never escape this supervisor's scope.
     return await runPipe(args, createPipeProcessDeps(pipeHost(), pipeBindings.process));
   }
   const escaped = await pipeEscape().run(args);
@@ -144,6 +144,7 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     return escaped;
   }
   if (args[0] === AGY_MODE_FLAG) {
+    startCheckOnAgentChange();
     return await pipeBindings.runAcp(args.slice(1));
   }
   if (args[0] === CODEX_MODE_FLAG) {
@@ -157,10 +158,6 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
 }
 
 async function runPipeEntry(args: readonly string[]): Promise<never> {
-  if (args[0] === PIPE_EXEC_FLAG) {
-    // A seat's program, which the pipe becomes: nothing of the pipe's own is said on the seat's terminal.
-    process.exit(runExecCommand(args.slice(1)));
-  }
   process.exit(await runPipeCommand(args));
 }
 

@@ -88,11 +88,7 @@ runs on until it is stopped. When nobody reads the pipe the launcher writes to a
 launcher stops reading that output, and the program's next write there fails, which ends most programs.
 
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
-**partial**. When the launcher held a terminal for the program (`--tty`), they also carry `terminal` with its `cols`
-and `rows`: the program's `stdout` frames are then that terminal's bytes, what it wrote to either descriptor, and
-there are no `stderr` frames. When it showed the program's windows (`--window`), they carry `window` with its `fps` and
-`hasAccessibility`: the `stdout` frames are then [the recorder's lines](cli-reference.md#a-program-with-windows), and
-what the program wrote to either descriptor is in `stderr` frames. Every process below it is reported when it starts and when it ends, with its command,
+**partial**. Every process below it is reported when it starts and when it ends, with its command,
 working directory, parent, how it ended and what it had used when that could be read. The CPU time is at
 most about a second old. Memory costs far more to read, so it is read less often as a process runs on: it is at
 most about as old as half the process's run and a second, and never much over 30 seconds. Memory that can no
@@ -163,10 +159,10 @@ when reading the files yourself.
 
 All journals of one folder together hold at most a tenth of the disk they could have: what is free
 and what they hold already. `SEATD_PIPE_JOURNAL_BYTES` sets a fixed number of bytes instead. Past it
-the oldest ended journals are removed first. That goes for the launcher's own folder, the daemon's and a program root's `workflows.pipes`,
-and only for the journals they made there; in a folder you chose with `--stream-v2`, nothing but the journal itself is
-managed. A program root's folder also keeps no more than its last 2,000 journals. A running one is never
-removed; when the ended ones were not enough it gives up its own oldest files. A managed journal is kept for a day after its last
+the oldest ended journals are removed first. That goes for the launcher's own folder and the daemon's,
+and only for the journals they made there; in a folder you chose, nothing but the journal itself is
+managed. A running one is never removed; when the ended ones were
+not enough it gives up its own oldest files. A managed journal is kept for a day after its last
 change, so a workflow can still read it. A reader whose place is gone starts at the oldest frame kept.
 
 The launchers of one folder share this work: one at a time looks through it, under a lease of the folder,

@@ -1,0 +1,58 @@
+import { expect, test } from "bun:test";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+
+/*
+ * Only a turn the user typed runs a `/name` Claude skill as its body. The same text queued by a peer reaches `agy`
+ * exactly as sent, so a peer cannot invoke the user's skills by writing their names.
+ */
+
+const SKILL_TEXT = "/deep-think the budget";
+
+async function promptsFor(lines: readonly JsonRecord[]): Promise<readonly string[]> {
+  const agy = createFakeAgy((method) => {
+    if (method === "open") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    return { kind: "result", result: { stopReason: "end_turn" } };
+  });
+  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
+  const discoverSkills = (): Promise<DiscoveredSkills> =>
+    Promise.resolve({
+      commands: [
+        { name: "deep-think", description: "Think", hint: "", body: "Think hard about: $ARGUMENTS" },
+      ],
+      skillNames: ["deep-think"],
+    });
+  const stdin = createLineStream();
+  const running = runAcpSession({ ...harness.deps, discoverSkills }, stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  for (const line of lines) {
+    stdin.push(line);
+  }
+  const prompts = (): readonly JsonRecord[] =>
+    agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
+  await waitUntil(() => prompts().length === lines.length);
+  stdin.end();
+  await running;
+  return prompts().map((params) => JSON.stringify(params.prompt));
+}
+
+test("a skill the user typed expands to its body, and the same text from a peer reaches agy unexpanded", async () => {
+  const [typed, human, peer, wakeup] = await promptsFor([
+    { type: "user", uuid: "u-1", message: { role: "user", content: SKILL_TEXT } },
+    { type: "user", uuid: "u-2", origin: { kind: "human" }, message: { role: "user", content: SKILL_TEXT } },
+    { type: "user", uuid: "u-3", origin: { kind: "peer" }, message: { role: "user", content: SKILL_TEXT } },
+    { type: "user", uuid: "u-4", origin: { kind: "wakeup" }, message: { role: "user", content: SKILL_TEXT } },
+  ]);
+
+  expect(typed).toContain("Think hard about: the budget");
+  expect(human).toContain("Think hard about: the budget");
+  expect(peer).toContain(JSON.stringify({ type: "text", text: SKILL_TEXT }));
+  expect(peer).not.toContain("Think hard about");
+  expect(wakeup).toContain(JSON.stringify({ type: "text", text: SKILL_TEXT }));
+});

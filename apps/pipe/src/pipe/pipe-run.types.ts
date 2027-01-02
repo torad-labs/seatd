@@ -94,23 +94,6 @@ export interface ProgramFacts {
  * supply its own process edge when no journal is available. */
 export type PipeLaunchDeps = Omit<PipeRunDeps, "start"> & Partial<Pick<PipeRunDeps, "start">>;
 
-/** Where a program is run that its launcher is not itself: its folder, and the PATH its name is looked up on. */
-export interface ProgramPlace {
-  readonly cwd: string;
-  readonly path: string | undefined;
-}
-
-/**
- * The process group this launcher leads, which its program is in: whoever started the launcher gave it one of its
- * own, so a signal sent to the group reaches the program without the launcher.
- */
-export interface OwnGroup {
-  /** Kills every process of the group but the launcher, and again until none is left. Rejects when some stay. */
-  endOthers(): Promise<void>;
-  /** Whether `pid` is still the launcher's parent, as it is until it ends. */
-  isStartedBy(pid: number): boolean;
-}
-
 /** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
 export interface PipeRunDeps {
   readonly env: Environment;
@@ -164,7 +147,7 @@ export interface PipeRunDeps {
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */
-  resolve(command: string, place?: ProgramPlace): string | undefined;
+  resolve(command: string): string | undefined;
   /** The name a seat gets that was not given one, free among the seats seatd lists and the names it refused. */
   nameFor(input: UnnamedSeat): Promise<string>;
   /**
@@ -184,8 +167,6 @@ export interface PipeRunDeps {
   /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
   readonly pathLease?: PathLease | undefined;
   readonly processes?: ProcessFacts | undefined;
-  /** None when the launcher is in its starter's group. */
-  readonly ownGroup?: OwnGroup | undefined;
   /**
    * The processes below this launcher as the host tells of them, through the daemon at `root` or, where none runs, by
    * itself; undefined where neither can.
@@ -222,10 +203,7 @@ export interface PipeRunDeps {
 
 /** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
 export interface PipeHost
-  extends Pick<
-    PipeRunDeps,
-    "launcher" | "membershipOf" | "signals" | "pathLease" | "processes" | "ownGroup"
-  > {
+  extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease" | "processes"> {
   readonly linuxLauncherPid?: number;
   /** The host's own events, for a launcher that no daemon tells. */
   openProcessEvents?(): ProcessEvents | undefined;

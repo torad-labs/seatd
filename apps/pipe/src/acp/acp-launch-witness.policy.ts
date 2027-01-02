@@ -10,6 +10,7 @@ import { numberField, recordField, stringField, wireObject } from "./acp-json.po
  */
 
 const RUN_COMMAND = "run_command";
+const NATIVE_SCHEDULE = "schedule";
 /** What may name a file here: a conversation's or a call's id as `agy` writes them. */
 const SAFE_NAME = /^[\w-]{1,128}$/u;
 /** The task `agy` makes of a command it leaves running: its conversation and the step of the call. */
@@ -19,12 +20,13 @@ const NATIVE_TASK = /^(?<conversation>[\w-]+)\/task-(?<step>\d+)$/u;
  * name, then `+` and the call's own id. Each call left running so owns a name, and a row, of its own.
  */
 const OWNED_TASK = /^(?<task>[\w-]+\/task-\d+)\+(?<call>[\w-]{1,128})$/u;
+const SCHEDULE_REFUSAL =
+  "This session's schedules are run by Seatd, so that each one can be stopped on its own. Call the `schedule` tool " +
+  "of the `seatd_owned_schedules` MCP server instead, with `prompt` and exactly one of `delaySeconds` or `cron`; its " +
+  "`list_schedules` and `cancel_schedule` tools list and cancel them.";
 
 /** The shells `agy` may run a command in; each found on PATH gets a shim. */
 const WITNESSED_SHELLS: readonly string[] = ["bash", "sh", "zsh"];
-
-/** What `agy` runs as its text editor on the terminal the pipe holds: a program that hands its text to the session. */
-const DRAFT_EDITOR = "seatd-draft";
 
 interface LaunchAnnouncement {
   readonly conversationId: string;
@@ -39,9 +41,15 @@ type LaunchHookVerdict =
   | { readonly kind: "allow"; readonly announcement: LaunchAnnouncement | undefined };
 
 /** What the hook answers a tool call `agy` is about to run, and the launch it announces for a command. */
-function launchHookVerdictOf(input: JsonRecord | undefined): LaunchHookVerdict {
+function launchHookVerdictOf(
+  input: JsonRecord | undefined,
+  options: { readonly isScheduleDenied: boolean },
+): LaunchHookVerdict {
   const call = recordField(input, "toolCall");
   const name = stringField(call, "name");
+  if (name === NATIVE_SCHEDULE && options.isScheduleDenied) {
+    return { kind: "deny", reason: SCHEDULE_REFUSAL };
+  }
   if (name === undefined) {
     return { kind: "deny", reason: "Launch hook could not identify the tool call." };
   }
@@ -123,26 +131,6 @@ function shellWord(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** A command of `agy`'s is edited with what the person edits with. The session's own editor is `agy`'s alone. */
-function ownEditorLines(env: Readonly<Record<string, string | undefined>> | undefined): string {
-  if (env === undefined) {
-    return "";
-  }
-  const lines = ["EDITOR", "VISUAL"].map((name) => {
-    const own = env[name];
-    if (own === undefined) {
-      return `\nunset ${name}`;
-    }
-    return `\n${name}=${shellWord(own)}`;
-  });
-  return lines.join("");
-}
-
-/** The program `agy` edits its text with, which hands the text to the session whose folder is `dir`. */
-function draftEditorOf(command: readonly string[]): string {
-  return `#!/bin/sh\nexec ${command.map(shellWord).join(" ")} "$1"\n`;
-}
-
 /**
  * The shim only has the arrival of the binding its own hook attached recorded, strips the comment, and execs the
  * original argv. It writes no record itself: a shell cannot look at what it has opened. It has the translator's own
@@ -159,8 +147,6 @@ function launchShimOf(options: {
   readonly scope: string;
   /** The words that run this program to record a shim's arrival. */
   readonly helper: readonly string[];
-  /** The environment the person's own editor is named in, where `agy` is given another. */
-  readonly editors?: Readonly<Record<string, string | undefined>> | undefined;
 }): string {
   const helper = options.helper.map(shellWord).join(" ");
   return `#!/bin/sh
@@ -174,7 +160,7 @@ while :; do
   esac
 done
 __seatd_p=\${__seatd_p#:}
-PATH=\${__seatd_p%:}${ownEditorLines(options.editors)}
+PATH=\${__seatd_p%:}
 __seatd_lf='
 '
 if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
@@ -200,8 +186,6 @@ exec ${shellWord(options.realShell)} "$@"
 export type { LaunchAnnouncement, LaunchHookVerdict };
 export {
   agyTaskOf,
-  DRAFT_EDITOR,
-  draftEditorOf,
   launchHookReplyOf,
   launchHookVerdictOf,
   launchNameOfTask,

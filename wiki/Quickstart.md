@@ -37,7 +37,6 @@ bun run build
 dist/
   seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web
   libseatd_screen.so                       # .dylib on macOS
-  seatd-window                             # macOS only
   seatd.service  seatd-holder.service ...  # Linux; ai.torad.*.plist on macOS
 ```
 
@@ -53,7 +52,6 @@ for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe sea
   ln -sf seatd "$HOME/.local/lib/seatd/$bin"
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-[ ! -f seatd-window ] || install -m 0755 seatd-window ~/.local/lib/seatd/
 for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf "$HOME/.local/lib/seatd/$bin" "$HOME/.local/bin/$bin"
 done
@@ -106,7 +104,7 @@ seatd doctor
 ```
 
 (Paths are shown with `~` here; yours are absolute. Counts vary by version. With `seatd-pipe` installed beside
-`seatd`, its `pipe-builds` line follows these and is counted in the last line.) If a check fails, the line under it says
+`seatd`, its agent check lines follow these and are counted in the last line.) If a check fails, the line under it says
 what to do next, and [Troubleshooting](Troubleshooting.md) explains each one.
 
 ## 5. Run something

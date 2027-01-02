@@ -13,8 +13,7 @@ import {
   typed,
 } from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
-import { NEXT, NEXT_WORDS, onClaudeSession, resultsFor } from "./_pipe-switch-answer-scene.ts";
-import { FORKED_ID } from "./_pipe-switch-bridge.ts";
+import { FORKED_ID, NEXT, NEXT_WORDS, onClaudeSession, resultsFor } from "./_pipe-switch-answer-scene.ts";
 
 /*
  * Stop while a model switch is in progress (#119), through the whole launcher, in the wait the answer tests do not

@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { HOME, scopeOf } from "./_acp-permission-verdicts.ts";
-
+import type { JsonRecord } from "./acp.types.ts";
+import { type LaunchRules, START_SESSION } from "./acp-launch-rules.policy.ts";
 import type { PermissionRule } from "./acp-permission-rule.policy.ts";
-import { leftOutNoticeOf, permissionScopeOf, permissionsReadOf } from "./acp-permission-scope.policy.ts";
+import {
+  launchRulesOf,
+  leftOutNoticeOf,
+  permissionScopeOf,
+  permissionsReadOf,
+} from "./acp-permission-scope.policy.ts";
 
 /*
  * What a `permissions` write sets (#135). A rule or a folder the session cannot read never widens the scope and never
@@ -36,6 +42,28 @@ test("an allow rule or a folder that cannot be read is left out, and the rest of
   expect(mixed.folders).toEqual(["/data"]);
 });
 
+test("a deny or an ask that cannot be read asks of every call it may be about, whatever the write allows", () => {
+  for (const [rule, asked] of [
+    ["Read(//data/{a,b}/**)", "Read"],
+    ["Bash(git * main)", "Bash"],
+    ["mcp__files__read(x)", "mcp__files__read"],
+    ["mcp__files__re*", "mcp__files__*"],
+    [`${START_SESSION} `, "mcp__ccd_session__*"],
+    ["mcp__files*", "*"],
+    ["Bash *", "*"],
+    ["", "*"],
+    [NOT_TEXT, "*"],
+  ] as const) {
+    for (const kind of ["deny", "ask"]) {
+      const scope = scopeOf({ allow: ["Bash"], [kind]: ["WebFetch", rule] });
+      expect(textsOf(scope.ask), `${kind} ${rule}`).toContain(asked);
+      expect(textsOf(scope.deny), `${kind} ${rule}`).not.toContain(asked);
+      expect(textsOf(scope.allow), `${kind} ${rule}`).toEqual(["Bash"]);
+    }
+  }
+  expect(textsOf(scopeOf({ deny: "Bash" }).ask)).toEqual(["*"]);
+});
+
 test("each rule not applied as written is reported, and the person reads what holds instead", () => {
   const read = permissionsReadOf(
     { permissions: { allow: ["Task(x)", "Bash"], deny: ["Bash(a * b)", NOT_TEXT] } },
@@ -66,4 +94,16 @@ test("a home path is read only where the home is known", () => {
     expect(textsOf(scope?.ask ?? [])).toEqual(["Read"]);
   }
   expect(scopeOf(permissions).folders).toEqual(["/home/zq/x"]);
+});
+
+function launchOf(permissions: JsonRecord): LaunchRules {
+  return launchRulesOf(scopeOf(permissions));
+}
+
+test("a scope's launch rules: whether the launch tool, or its whole server, is asked or denied", () => {
+  expect(launchOf({ ask: ["mcp__ccd_session__*"] })).toEqual({ shouldAsk: true, isDenied: false });
+  expect(launchOf({ deny: ["mcp__ccd_session"] })).toEqual({ shouldAsk: false, isDenied: true });
+  expect(launchOf({ allow: [START_SESSION] })).toEqual({ shouldAsk: false, isDenied: false });
+  expect(launchOf({ deny: [`${START_SESSION}*`] })).toEqual({ shouldAsk: true, isDenied: false });
+  expect(launchOf({ deny: [NOT_TEXT] })).toEqual({ shouldAsk: true, isDenied: false });
 });

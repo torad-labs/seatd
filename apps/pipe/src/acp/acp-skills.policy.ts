@@ -295,4 +295,4 @@ function winningSkillsOf(entries: readonly LocalSkillItem[]): LocalSkillItem[] {
   });
 }
 
-export { commandOfLocalSkill, skillItemOf, validSkillNameOf, winningSkillsOf };
+export { commandOfLocalSkill, menuDescriptionOf, skillItemOf, validSkillNameOf, winningSkillsOf };

@@ -46,8 +46,6 @@ interface RetentionOptions {
   readonly lease: PathLease;
   /** A fixed budget in bytes, in place of the share of the disk. */
   readonly budget: string | undefined;
-  /** How many journals the folder may hold besides. Small ones would be too many to look through before they fill it. */
-  readonly most?: number | undefined;
   now(): number;
 }
 
@@ -290,11 +288,9 @@ class JournalRetention {
     }
     let held = stored.reduce((sum, journal) => sum + journal.bytes, 0);
     const budget = this.#budget(held);
-    const { most = Number.MAX_SAFE_INTEGER } = this.#options;
-    let count = stored.length;
     const live: StoredJournal[] = [];
     for await (const journal of inTurns(stored.toSorted((left, right) => left.changedAt - right.changedAt))) {
-      if (held <= budget && count <= most) {
+      if (held <= budget) {
         return budget;
       }
       // Another launcher may have removed it since it was counted.
@@ -303,7 +299,6 @@ class JournalRetention {
         (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal));
       if (isGone) {
         held -= journal.bytes;
-        count -= 1;
       } else {
         live.push(journal);
       }

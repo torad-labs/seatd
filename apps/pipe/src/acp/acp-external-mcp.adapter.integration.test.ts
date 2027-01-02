@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { resultOf } from "./_acp-external-mcp-route.ts";
-
-import type { JsonRecord } from "./acp.types.ts";
+import { type Endpoint, endpointOf, requestAt, resultOf } from "./_acp-external-mcp-route.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
-import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
 
 const SERVER = "external-test";
 const ROUTE_ID = "external-route-1";
@@ -14,9 +17,9 @@ const TOOLS_ON_FIRST_PAGE = 40;
 const CURSOR = "remaining-tools";
 const LAST_TOOL = "tool_64";
 const ORIGINAL_TOOL = "tool_0";
-
+const REPLACEMENT_TOOL = "replacement_tool";
 const HTTP_OK = 200;
-
+const HTTP_NOT_FOUND = 404;
 const FIXTURE_CALL_ID = 3;
 const UPSTREAM_AUTH = "Bearer synthetic-upstream-test";
 const UPSTREAM_SESSION = "synthetic-upstream-session";
@@ -163,5 +166,90 @@ test("a large external HTTP catalog is listed whole and a call to any tool reach
   } finally {
     bridge.close();
     await upstream.stop(true);
+  }
+});
+
+function desktopMcpConfig(url: string): JsonRecord {
+  return { mcpServers: { [SERVER]: { type: "http", url, headers: { authorization: UPSTREAM_AUTH } } } };
+}
+
+/** An `agy` that connects the server registered for it as each of its turns starts. */
+function connectingAgy(registered: () => Endpoint): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy(async (method): Promise<AgentAnswer> => {
+    if (method !== "prompt") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    await requestAt(registered(), "initialize");
+    await requestAt(registered(), "tools/list", UPSTREAM_SESSION);
+    return { kind: "result", result: { stopReason: "end_turn" } };
+  });
+}
+
+async function connector(
+  id: string,
+  input: ReturnType<typeof createLineStream>,
+  emitted: readonly JsonRecord[],
+): Promise<unknown> {
+  input.push(controlLine(id, { subtype: "mcp_status" }));
+  await waitUntil(() => findControlReply(emitted, id) !== undefined);
+  const response = recordField(findControlReply(emitted, id), "response");
+  return arrayField(recordField(response, "response"), "mcpServers").find(
+    (row) => isJsonRecord(row) && row.name === SERVER,
+  );
+}
+
+function connectedTo(tool: string): JsonRecord {
+  return {
+    status: "connected",
+    config: { type: "http" },
+    tools: expect.arrayContaining([expect.objectContaining({ name: tool })]),
+  };
+}
+
+test("Desktop reads a replaced HTTP server as pending until agy's next turn lists the new one, and the old route ends", async () => {
+  const upstream = startUpstream();
+  const replacement = startUpstream(REPLACEMENT_TOOL);
+  const registered = (): Endpoint => endpointOf(harness.registrations.at(-1));
+  const agy = connectingAgy(registered);
+  const catalog = [{ name: SERVER, writtenAtMs: 0, tools: [] }];
+  const harness = createSessionHarness({ agy, argv: [], agyCatalog: catalog });
+  const { emitted } = harness;
+  const { share } = parseMcpShare(JSON.stringify({ servers: { [SERVER]: { bridgeHttp: true } } }));
+  const stdin = createLineStream();
+  const running = runAcpSession(
+    { ...harness.deps, mcpShare: share, startSdkBridge: startSdkMcpBridge },
+    stdin.iterable,
+  );
+  const status = (id: string): Promise<unknown> => connector(id, stdin, emitted);
+  const turn = async (uuid: string): Promise<void> => {
+    stdin.push({ type: "user", uuid, message: { role: "user", content: "Go on." } });
+    await waitUntil(() => emitted.some((line) => line.type === "result" && line.user_message_uuid === uuid));
+  };
+  try {
+    stdin.push(controlLine("init", { subtype: "initialize", ...desktopMcpConfig(upstream.url.href) }));
+    expect(await status("opened")).toMatchObject({ status: "pending" });
+    await turn("u-1");
+    expect(await status("original")).toMatchObject(connectedTo(ORIGINAL_TOOL));
+
+    const original = registered();
+    // Even a fresh machine-wide catalog cannot show that this session reached the replacement.
+    catalog[0] = { name: SERVER, writtenAtMs: Number.MAX_SAFE_INTEGER, tools: [] };
+    stdin.push(
+      controlLine("replace", { subtype: "mcp_set_servers", ...desktopMcpConfig(replacement.url.href) }),
+    );
+    expect(await status("replaced")).toMatchObject({ status: "pending" });
+    expect((await requestAt(original, "tools/list", UPSTREAM_SESSION)).status).toBe(HTTP_NOT_FOUND);
+
+    await turn("u-2");
+    expect(await status("listed")).toMatchObject(connectedTo(REPLACEMENT_TOOL));
+    stdin.push(controlLine("read", { subtype: "mcp_read_resource", serverName: SERVER, uri: APP_URI }));
+    await waitUntil(() => findControlReply(emitted, "read") !== undefined);
+    expect(findControlReply(emitted, "read")).toMatchObject({
+      response: { subtype: "success", response: { contents: [{ uri: APP_URI, text: REPLACEMENT_TOOL }] } },
+    });
+  } finally {
+    stdin.end();
+    await running;
+    await Promise.all([upstream.stop(true), replacement.stop(true)]);
   }
 });

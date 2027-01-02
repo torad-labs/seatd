@@ -55,25 +55,10 @@ notice (a REPL that buffers its prompt, a tool that drops color). The stdio cont
 program's descriptor semantics where it can, documents where interception changes them, and its tests cover terminal
 detection, buffering, end of input, broken pipes, slow callers and descendants that keep a descriptor open.
 
-A program that needs a terminal gets one from the same launcher: `--tty` has the launcher hold a pseudo-terminal and
-start the program on it ([CLI reference](cli-reference.md#a-program-that-needs-a-terminal)). Nothing else about the
-pipe changes. The terminal's bytes are the program's output in the same frames, its `process` frames say that it ran
-on a terminal and how large, and what a client sends is typed. There is no terminal beside the pipe, and no second
-stream.
-
-A program with windows is the same again: `--window` has the launcher hold a recorder, whose pictures are the program's
-output and who passes on what a client asks to be done in them
-([CLI reference](cli-reference.md#a-program-with-windows)). The pipe carries the recorder's lines and reads none.
-
 A program with no adapter gets exactly this: its output, its processes, its exit. seatd adds no meaning it does not
 know.
 
 ### Where the stream lives
-
-A program a workflow starts for itself (a stream command, a `jsonl` policy runner, a confined step, a training review)
-has the same journal as any other. It is kept in `workflows.pipes` under the program root, or in the launcher's own
-folder for a training review, and
-[`seatd-pipe --no-seat`](cli-reference.md#a-program-its-starter-runs-for-itself) is what runs it.
 
 Pipe Events v1 stays as it is, so its readers keep working; they refuse unknown kinds and sequence gaps
 (`packages/protocol/src/pipe-events.ts`). The stream above is v2, on its own endpoint, and it is durable:
@@ -180,8 +165,9 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 
 - **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `agy` and `codex`, `acp` (any other ACP
   agent), and `jsonl` (one JSON object per line, named by a field the profile picks). `agy` and `codex` are not second
-  implementations: they run the agent behind the bridge Desktop's sessions use, and read what that bridge draws for
-  Desktop. `agy` is AGY on a terminal the pipe holds.
+  implementations: they run the agent behind the bridge Desktop's sessions use, which already performs the real
+  handshakes, background-job turn ends and inline history handoffs. `agy` reads the bridge's own record of what it did
+  and saw ([interaction identity](pipe-interaction-identity.md)); `codex` still reads what its bridge draws for Desktop.
 - **Declarative**, as profile data read at launch: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.
@@ -236,4 +222,6 @@ serving the pipe's stdout runs inside `seatd-pipe`; a subscriber's runs with the
 Recordings give deterministic coverage: `seatd-pipe adapter test` and `translator test` replay a recorded session, and
 a conformance kit checks every adapter's traces against its catalog and the interfaces it claims. Recordings are not
 enough on their own, because what made today's bridges complicated happens live: startup handshakes, permissions that
-deadlock, prompts lost on replacement. So AGY also runs against the real program in `bun run check:agy-use-cases`; and the protocol corpus and its differ compare a new path's traffic with the old one's.
+deadlock, prompts lost on replacement. So every built-in adapter and translator also runs against the real program in
+the live check (`seatd-pipe --check`), with crash, replacement and drain races, concurrent readers and senders, and
+storage failure; and the protocol corpus and its differ compare a new path's traffic with the old one's.

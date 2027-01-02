@@ -280,4 +280,4 @@ function admissionOf(
   };
 }
 
-export { adapterOf, lastWords, launcherEnv, launcherProblem, setWork, start, usageOf };
+export { adapterOf, lastWords, launcherEnv, launcherProblem, setWork, start };

@@ -8,7 +8,6 @@ import {
   type SessionSelectors,
   STAND_IN_FLAG,
   selectorsIn,
-  toolRulesIn,
 } from "./acp-claude-flags.policy.ts";
 
 /*
@@ -105,7 +104,6 @@ function parseClaudeArgs(
     addDirs: (collected.get(ADD_DIR_FLAG) ?? []).filter((dir) => dir.trim().length > 0),
     version: standIn ?? options?.fallbackVersion ?? DEFAULT_VERSION,
     mcpConfigs: (collected.get(MCP_CONFIG_FLAG) ?? []).filter((entry) => entry.trim().length > 0),
-    toolRules: toolRulesIn(collected),
   };
 }
 

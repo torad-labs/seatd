@@ -85,21 +85,14 @@ test("timer stream anchors on first poll, delivers idempotent keyed ticks, and r
   expect(replay(history)).toEqual(journal.read(runId).cut);
 });
 
-/** Everything the pipe recorded for the workflows of `root`, beside their own journal. */
-async function recordedIn(root: string): Promise<string> {
-  const files = [...new Bun.Glob("workflows.pipes/*/*").scanSync(root)];
-  const texts = await Promise.all(files.map((name) => Bun.file(`${root}/${name}`).text()));
-  return texts.join("");
-}
-
 /** Polls and commits, as the coordinator does, until `count` events have come. */
 async function collectCommandEvents(
-  options: Parameters<typeof pollDaemonStreamBatch>[1] & { readonly root: string; readonly store: Endpoints },
+  options: Parameters<typeof pollDaemonStreamBatch>[1] & { readonly store: Endpoints },
   count: number,
 ): Promise<readonly StreamPollBatch["observations"][number][]> {
   const seen: StreamPollBatch["observations"][number][] = [];
   while (seen.length < count) {
-    const { observations, cursorUpdate } = await pollDaemonStreamBatch(options.root, options);
+    const { observations, cursorUpdate } = await pollDaemonStreamBatch("", options);
     seen.push(...observations);
     if (cursorUpdate !== undefined) {
       options.store.saveStreamCursor(cursorUpdate);
@@ -156,7 +149,7 @@ test("rig.* channel signals carry their topic, and NDJSON lines page in order un
     events: ["metric.logged"],
   });
   const run = "cmd-run";
-  const rows = await collectCommandEvents({ root: dir.path, run, capability, store, limit, maxEvents: 1 }, 2);
+  const rows = await collectCommandEvents({ run, capability, store, limit, maxEvents: 1 }, 2);
   expect(rows).toMatchObject([
     { cursor: 1, payload: { key: "step-1", loss: 1.5 } },
     { cursor: 3, payload: { key: "step-2", loss: 0.4 } },
@@ -166,7 +159,6 @@ test("rig.* channel signals carry their topic, and NDJSON lines page in order un
   await retireCommandStreams(store, run);
   await waitForExit(pid);
   expect(isPidAlive(pid)).toBe(false);
-  expect(await recordedIn(dir.path)).toContain("step-2");
 });
 
 const envOf = (entries: readonly (readonly [string, string])[]): Record<string, string> =>
@@ -213,10 +205,7 @@ test("commandEnvironment applies SEATD_SEAT_PATH, exempts PATH from denylist, an
     cmd: [process.execPath, envScript],
     events: ["env.read"],
   });
-  const observed = await collectCommandEvents(
-    { root: dir.path, run: "env-run", capability: envCap, store, limit },
-    1,
-  );
+  const observed = await collectCommandEvents({ run: "env-run", capability: envCap, store, limit }, 1);
   expect(observed).toMatchObject([{ payload: { hasPath: true, hasToken: false } }]);
   const envPid = await waitForPidFile(envPidPath);
   await retireCommandStreams(store, "env-run");
@@ -245,16 +234,13 @@ test("oversize NDJSON lines stop runaway producers immediately while preserving 
     cmd: [process.execPath, floodScript],
     events: ["metric.logged"],
   });
-  const prefix = await collectCommandEvents(
-    { root: dir.path, run: "flood-run", capability: floodCap, store, limit },
-    1,
-  );
+  const prefix = await collectCommandEvents({ run: "flood-run", capability: floodCap, store, limit }, 1);
   expect(prefix).toMatchObject([{ cursor: 1, payload: { key: "before-flood", loss: 0.2 } }]);
   const floodPid = await waitForPidFile(floodPidPath);
   await waitForExit(floodPid);
   expect(isPidAlive(floodPid)).toBe(false);
   await expect(
-    pollDaemonStreamBatch(dir.path, { run: "flood-run", capability: floodCap, store, limit }),
+    pollDaemonStreamBatch("", { run: "flood-run", capability: floodCap, store, limit }),
   ).rejects.toThrow("NDJSON line limit");
 });
 
@@ -278,7 +264,7 @@ test("releaseCommandStreams escalates to SIGKILL when a detached producer ignore
     cmd: [process.execPath, stubbornScript],
     events: ["metric.logged"],
   });
-  await pollDaemonStreamBatch(dir.path, { run: "stubborn-run", capability: stubbornCap, store, limit });
+  await pollDaemonStreamBatch("", { run: "stubborn-run", capability: stubbornCap, store, limit });
   const stubbornPid = await waitForPidFile(stubbornPidPath);
   expect(isPidAlive(stubbornPid)).toBe(true);
   releaseCommandStreams(store);

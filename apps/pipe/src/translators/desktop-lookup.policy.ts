@@ -91,8 +91,26 @@ function launchLookup(
   return lookup;
 }
 
-function initializeLookup(settings: unknown, managed: unknown): ToolLookup {
+/** Only this narrow subset of initialize settings is implemented here. Do not
+ * silently accept unrelated permission, environment or executable hook changes. */
+function lookupOnly(env: unknown): boolean {
+  return (
+    isJsonRecord(env) &&
+    Object.keys(env).every((name) => name === key) &&
+    (env[key] === undefined || typeof env[key] === "string" || typeof env[key] === "boolean")
+  );
+}
+function initializeLookup(settings: unknown, managed: unknown): ToolLookup | false {
+  if (isJsonRecord(settings) && settings.env !== undefined && !lookupOnly(settings.env)) {
+    return false;
+  }
+  if (
+    managed !== undefined &&
+    (!isJsonRecord(managed) || Object.keys(managed).some((k) => k !== "env") || !lookupOnly(managed.env))
+  ) {
+    return false;
+  }
   return combineLookup(settingsLookup(settings, "initialize"), settingsLookup(managed, "managedInitialize"));
 }
 
-export { combineLookup, initializeLookup, key as LOOKUP_ENV, launchLookup };
+export { combineLookup, initializeLookup, launchLookup };

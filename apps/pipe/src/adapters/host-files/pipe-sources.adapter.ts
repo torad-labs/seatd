@@ -26,8 +26,8 @@ function defaultRoot(env: Environment): string {
   return `${realpathSync("/tmp")}/seatd-pipes-${process.getuid?.()}`;
 }
 
-/** The folder of journals at `root`, made when it is not there yet, and refused when it is not this user's alone. */
-function journalFolderAt(root: string): string {
+function sourceRoot(env: Environment): string {
+  const root = defaultRoot(env);
   verifyTrustedAncestors(root, "stream-v2");
   if (privateFolderRefusalSync(root) === "absent") {
     try {
@@ -40,16 +40,6 @@ function journalFolderAt(root: string): string {
     }
   }
   return verifyExistingPrivateJournalDir(root).directory;
-}
-
-function sourceRoot(env: Environment): string {
-  return journalFolderAt(defaultRoot(env));
-}
-
-/** The folder a launch names for its journals. The one it is in may be reached through a link, as macOS's `/tmp` is. */
-function journalsAt(directory: string): string {
-  const slash = directory.lastIndexOf("/");
-  return journalFolderAt(`${realpathSync(directory.slice(0, slash) || "/")}${directory.slice(slash)}`);
 }
 
 // Capture advances when a candidate starts; the driver's generation advances
@@ -124,4 +114,4 @@ function listSources(env: Environment): void {
   }
 }
 
-export { boundIdentity, findSource, journalsAt, listSources, sourceRoot };
+export { boundIdentity, findSource, listSources, sourceRoot };

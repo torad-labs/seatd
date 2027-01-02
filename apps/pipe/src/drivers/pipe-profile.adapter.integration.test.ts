@@ -60,10 +60,11 @@ test("an agent with a bridge runs behind it, with its own program and its own ar
     prefix: "bridge-",
     restArgv: expect.arrayContaining(["--model=m", "--codex-bin=/bin/another"]),
   });
-  const agy = bridgedCommand("agy", self, { path: "/bin/agy", args: ["--agy-bin=/bin/another"] });
+  const agy = bridgedCommand("agy", self, { path: "/bin/agy", args: ["--agy-wire=desktop"] });
+  // Only its adapter reads this bridge, so it tells its record whatever the program is given.
   expect(parseAcpBridgeConfig(agy.slice(self.leadingArgs.length + 2))).toMatchObject({
     binary: "/bin/agy",
-    isLaunched: true,
-    restArgv: expect.arrayContaining(["--agy-bin=/bin/another"]),
+    isRecorded: true,
+    restArgv: expect.arrayContaining(["--agy-wire=desktop"]),
   });
 });

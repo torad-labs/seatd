@@ -23,7 +23,7 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
  *   finding. An acknowledgement missing a part of its key, one read for another conversation or connection, and
  *   acknowledgements that cannot be told apart bind nothing: their rows stay as they are, running as far as anything
  *   shows, until `agy` names one through the driver (`bindTranscriptSubagentConversationId`);
- * - a transcript whose head quotes the row's prompt. It is drawn under the row and
+ * - a transcript whose head quotes the row's prompt (`acp-subagent-watch.adapter.ts`). It is drawn under the row and
  *   decides nothing else: a prompt is text, and text does not say which row a report ends.
  */
 

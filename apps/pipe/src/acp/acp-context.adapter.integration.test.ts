@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
+import { readAgyCatalog } from "./acp-context.adapter.ts";
 
 /*
  * Integration test for reading `agy`'s MCP catalog on a real folder tree: a server is found in the folder `agy` names
  * after it (`Claude Browser` in `Claude_Browser`), under the name Desktop gave it, and the folders listed as the
  * servers `agy` knows, which the `--sync-agy` mirror tells a direct call's server by.
  */
+
+const NAVIGATE_BYTES = 30;
 
 // Integration tests run concurrently (bunfig.toml), so each test makes and removes its own folder.
 async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
@@ -17,6 +20,32 @@ async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
     await Bun.$`rm -rf ${root}`.quiet();
   }
 }
+
+test("the agy catalog is read under Desktop names and with optional descriptions", async () => {
+  await inTempRoot(async (root) => {
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`,
+      JSON.stringify({ description: "Opens a page" }),
+    );
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Desktop_Commander/read_file.json`,
+      JSON.stringify({ description: "Reads a file" }),
+    );
+    const readCatalog = (
+      names: readonly string[],
+      reading?: { readonly isDescribed: boolean },
+    ): ReturnType<typeof readAgyCatalog> => readAgyCatalog(createTranslatorAgyState(root), names, reading);
+    const catalog = await readCatalog(["Claude Browser", "Desktop Commander", "never connected"]);
+    expect(catalog.map((server) => [server.name, server.tools.map((tool) => tool.description)])).toEqual([
+      ["Claude Browser", ["Opens a page"]],
+      ["Desktop Commander", ["Reads a file"]],
+    ]);
+    // A status read of that very same tool must not surface the description.
+    const [status] = await readCatalog(["Claude Browser"], { isDescribed: false });
+    expect(status?.tools).toEqual([{ name: "navigate", bytes: NAVIGATE_BYTES }]);
+    expect(status?.writtenAtMs ?? 0).toBeGreaterThan(0);
+  });
+});
 
 test("the servers agy knows are its catalog's folders that hold a tool, named as agy names them", async () => {
   await inTempRoot(async (root) => {

@@ -25,6 +25,7 @@ import { arrivalLineOf } from "./acp-launch-identity.policy.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 const SERVE = "echo ready; exec sleep 600";
 const DEAF = "trap '' TERM; echo ready; exec sleep 600";
 const AT_ONCE_MS = 20;
@@ -37,7 +38,7 @@ function anotherLifeOf(start: string): string {
 }
 
 test("neither a missing announcement nor one without a matching arrival can stop an identical command", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const neighbour = await serving(scene, "call-known", SERVE);
     const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-unknown")).toEqual({
@@ -59,7 +60,7 @@ test("neither a missing announcement nor one without a matching arrival can stop
 });
 
 test("neither a recycled pid nor an old arrival proves ownership of a live group", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const target = "call-life";
     const child = await serving(scene, target, SERVE);
     const record = launchFileOf(scene.witness, target);
@@ -106,7 +107,7 @@ test("neither a recycled pid nor an old arrival proves ownership of a live group
 });
 
 test("a witnessed shell that leads no process group of its own is not verified, and nothing is signalled", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     // In the test runner's own group: a signal to "its group" would end the runner and every test with it.
     const child = await launchCall(scene, { callId: "call-ungrouped", command: SERVE, isUngrouped: true });
     await heard(child).until("ready");
@@ -120,7 +121,7 @@ test("a witnessed shell that leads no process group of its own is not verified, 
 });
 
 test("an unreadable host cannot authorize a stop even for a correctly witnessed shell", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const target = "call-unread";
     const child = await serving(scene, target, SERVE);
     const readers = {
@@ -147,7 +148,7 @@ test("an unreadable host cannot authorize a stop even for a correctly witnessed 
 });
 
 test("a deaf command stays pending until exit, and closing one connection ends only its watch", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-closing", DEAF);
     const stops = stopsUnder({
       witnessDir: scene.witness.dir,
