@@ -76,12 +76,10 @@ function user(frame: JsonRecord): Command {
 function directed(frame: JsonRecord, id: string, command: Command): Command {
   const origin = recordField(frame, "origin");
   if (origin?.kind === "peer" || origin?.kind === "auto-continuation") {
-    // A directed notice is never a fragment of a person's Send Now batch. Who sent it is the sender's to say: seatd's
-    // daemon names the process it verified, and no address. Desktop marks it next when the receiving window is busy.
-    if (origin.kind === "peer" && command.kind === "defer" && command.priority === "next") {
-      return { ...command, origin: "peer" };
-    }
-    if (command.kind !== "submit") {
+    // A directed notice is never a fragment of a person's Send Now batch, and never cuts into an answer. Who sent it is
+    // the sender's to say: seatd's daemon names the process it verified, and no address. Desktop marks it next or later
+    // when the receiving window is busy, and the program's own queue decides when it runs.
+    if (command.kind !== "submit" && command.kind !== "defer") {
       return { kind: "unmapped", name: "directed-priority", id, isInput: true };
     }
     return { ...command, origin: origin.kind };

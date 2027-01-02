@@ -96,7 +96,7 @@ type Command = { readonly id: string } & (
   | { readonly kind: "cancel"; readonly error?: "timeout" | "callback" }
   | ({
       readonly kind: "defer";
-      readonly origin?: "peer";
+      readonly origin?: "peer" | "auto-continuation";
       readonly priority: "next" | "later";
       readonly isInput: true;
     } & SentInput)

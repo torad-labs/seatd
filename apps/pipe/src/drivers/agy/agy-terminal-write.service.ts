@@ -8,6 +8,9 @@ import { commandOf, safePaste, typedOf } from "./agy-terminal-text.policy.ts";
 // It never determines membership, steerability, cancellation or pickup.
 // A message is one write: its paste and its Enter. What AGY then does with it,
 // start it or queue it, is AGY's own, and only AGY's transcript says it was read.
+// A message Desktop defers, next or later, is typed alike: AGY starts on it when
+// idle and queues it behind the answer it is giving, which is when Claude Code
+// runs a later message too.
 
 function sendInput(
   io: TerminalKeyboard,
@@ -17,7 +20,7 @@ function sendInput(
 ): "scope_mismatch" | "transferring" {
   const { id } = command;
   const text = command.parts.join("");
-  if (!safePaste(text) || (command.kind === "defer" && command.priority !== "next")) {
+  if (!safePaste(text)) {
     return "scope_mismatch";
   }
   // Only the binding calls this after writable resolves. No second writer or deferred payload.
