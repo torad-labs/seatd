@@ -20,6 +20,9 @@ const USAGE = 2;
 const NOT_STARTED = 127;
 const TERMINATED = 143;
 const LOOK_MS = 200;
+/** How long one thing may take to be seen. Each has its own limit, so a test that ends says which one it was. */
+const SEEN_MS = 30_000;
+const LAST_SEEN_LENGTH = 3000;
 const HALF = 2;
 /** How every JPEG begins, in base64. */
 const JPEG_START = "/9j/";
@@ -100,18 +103,36 @@ class Shown {
   private readonly lines: AsyncIterator<Line>;
   private readonly input: Bun.FileSink;
   private asked = 0;
+  /** The last line but for its picture, for the error of a wait that took too long. */
+  private last = "nothing";
 
   constructor(launcher: Bun.Subprocess<"pipe", "pipe", "pipe">) {
     this.lines = linesOf(launcher.stdout);
     this.input = launcher.stdin;
   }
 
-  async next(isWanted: (line: Line) => boolean): Promise<Line> {
+  async next(what: string, isWanted: (line: Line) => boolean): Promise<Line> {
+    const late = Promise.withResolvers<never>();
+    const limit = setTimeout(() => late.reject(this.tooLong(what)), SEEN_MS);
+    try {
+      return await Promise.race([this.read(what, isWanted), late.promise]);
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  private tooLong(what: string): Error {
+    return new Error(`never saw ${what}; the last it said: ${this.last.slice(0, LAST_SEEN_LENGTH)}`);
+  }
+
+  private async read(what: string, isWanted: (line: Line) => boolean): Promise<Line> {
     for (;;) {
       const { value, done } = await this.lines.next();
       if (done === true) {
-        throw new Error("the recorder ended first");
+        throw new Error(`the recorder ended before ${what}; the last it said: ${this.last}`);
       }
+      const { jpeg, ...rest } = value;
+      this.last = JSON.stringify({ ...rest, ...(jpeg !== undefined && { jpeg: jpeg.length }) });
       if (isWanted(value)) {
         return value;
       }
@@ -123,19 +144,24 @@ class Shown {
     const id = this.asked;
     this.input.write(`${JSON.stringify({ ...request, id })}\n`);
     await this.input.flush();
-    return await this.next((line) => line.id === id);
+    return await this.next(`an answer to ${String(request.type)}`, (line) => line.id === id);
   }
 
   /** The element of a role in the program's window, once it is as wanted, and the tree that names it. */
   async element(
+    what: string,
     role: string,
     isWanted: (element: Element) => boolean,
   ): Promise<{ readonly tree: number | undefined; readonly found: Element }> {
+    const end = performance.now() + SEEN_MS;
     for (;;) {
       const { tree, windows = [] } = await this.ask({ type: "tree" });
       const found = all(windows).find((element) => element.role === role && isWanted(element));
       if (found !== undefined && windows[0]?.title === TITLE) {
         return { tree, found };
+      }
+      if (performance.now() > end) {
+        throw this.tooLong(what);
       }
       await Bun.sleep(LOOK_MS);
     }
@@ -170,29 +196,29 @@ function middleOf({ frame }: Element): { readonly x: number; readonly y: number 
 
 /** Each thing asked is seen done in the window before the next, so a request that did nothing never ends the test. */
 async function actIn(shown: Shown): Promise<Acted> {
-  const picture = await shown.next(({ type }) => type === "picture");
-  const box = await shown.element("AXCheckBox", ({ value }) => value === 0);
+  const picture = await shown.next("a picture", ({ type }) => type === "picture");
+  const box = await shown.element("the box", "AXCheckBox", ({ value }) => value === 0);
   const pressed = await shown.ask({ type: "press", tree: box.tree, element: box.found.element });
-  const ticked = await shown.element("AXCheckBox", ({ value }) => value === 1);
+  const ticked = await shown.element("the box ticked", "AXCheckBox", ({ value }) => value === 1);
   const clicked = await shown.ask({ type: "click", ...middleOf(ticked.found) });
-  await shown.element("AXCheckBox", ({ value }) => value === 0);
+  await shown.element("the box clear again", "AXCheckBox", ({ value }) => value === 0);
 
-  const field = await shown.element("AXTextField", () => true);
+  const field = await shown.element("the field", "AXTextField", () => true);
   const setting = { type: "set", tree: field.tree, element: field.found.element, value: TYPED };
   const set = await shown.ask(setting);
-  await shown.element("AXTextField", ({ value }) => value === TYPED);
+  await shown.element("the text that was set", "AXTextField", ({ value }) => value === TYPED);
   // The elements of a tree are gone with the next one.
   const late = await shown.ask(setting);
   await shown.ask({ type: "click", ...middleOf(field.found) });
   const typed = await shown.ask({ type: "text", text: MORE });
-  await shown.element("AXTextField", ({ value }) => String(value).includes(MORE));
+  await shown.element("the text that was typed", "AXTextField", ({ value }) => String(value).includes(MORE));
   const erased = await shown.ask({ type: "key", key: "delete" });
-  await shown.element("AXTextField", ({ value }) => value === TYPED);
+  await shown.element("the typed text erased", "AXTextField", ({ value }) => value === TYPED);
 
-  const page = await shown.element("AXScrollArea", () => true);
-  const end = await shown.element("AXScrollBar", () => true);
+  const page = await shown.element("the page", "AXScrollArea", () => true);
+  const end = await shown.element("its scroll bar", "AXScrollBar", () => true);
   const scrolled = await shown.ask({ type: "scroll", ...middleOf(page.found), down: UP });
-  await shown.element("AXScrollBar", ({ value }) => value !== end.found.value);
+  await shown.element("the page scrolled", "AXScrollBar", ({ value }) => value !== end.found.value);
   return { picture, answers: [pressed, clicked, set, late, typed, erased, scrolled] };
 }
 
@@ -230,6 +256,9 @@ test("a launch shows its program's window and acts in it, or starts nothing and 
         answers: answers.map(({ type }) => type),
       };
       expect<object | undefined>(seen).toEqual(EXPECTED.get(allowed));
+    } catch (error: unknown) {
+      Bun.spawnSync(["kill", "-KILL", "--", `-${launcher.pid}`]);
+      throw new Error(`the launcher said: ${await said}`, { cause: error });
     } finally {
       Bun.spawnSync(["kill", "-KILL", "--", `-${launcher.pid}`]);
     }
