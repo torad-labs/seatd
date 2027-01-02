@@ -81,7 +81,7 @@ function answerLocal(connection: TerminalOwner, frame: string): void {
   }
   const step = Date.now();
   const { text, key } = answer;
-  taken(keyboard, [id], step);
+  taken(keyboard, [id], { step, isJoined: false });
   if (key !== undefined) {
     connection.put(key);
   }

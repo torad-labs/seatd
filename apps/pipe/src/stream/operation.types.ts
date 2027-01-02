@@ -1,7 +1,12 @@
 import type { RequestedMcpServers } from "../acp/acp.types.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 /** The identity is a reply address. It never implies delivery or a turn state. */
-import type { BoundaryCommand, ReturnedMessage, ServerCommand } from "./operation-intents.types.ts";
+import type {
+  BoundaryCommand,
+  ReturnedMessage,
+  SentInput,
+  ServerCommand,
+} from "./operation-intents.types.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
 type Limitation =
@@ -33,11 +38,6 @@ type CallbackIssue =
   | "updatedPermissions"
   | "partial_answer"
   | "malformed_question";
-/** A picture or a document sent with a message, as the bytes of a file of one kind. */
-interface SentFile {
-  readonly extension: string;
-  readonly base64: string;
-}
 /** What a window of the front end asks of the program it shows. */
 type SurfaceAct = "attach" | "detach" | "render" | "panes";
 /** What a chat runs on. */
@@ -81,12 +81,7 @@ type Command = { readonly id: string } & (
   | BoundaryCommand
   | { readonly kind: "version" | "hooks" }
   | { readonly kind: "settings" | "usage" | "context" | "status" }
-  | {
-      readonly kind: "submit" | "steer";
-      readonly origin?: "peer" | "auto-continuation";
-      readonly parts: readonly string[];
-      readonly files?: readonly SentFile[];
-    }
+  | ({ readonly kind: "submit" | "steer"; readonly origin?: "peer" | "auto-continuation" } & SentInput)
   | {
       readonly kind: "decision";
       readonly verdict: "allow" | "deny" | "answer";
@@ -99,14 +94,12 @@ type Command = { readonly id: string } & (
       readonly isInterrupt?: boolean;
     }
   | { readonly kind: "cancel"; readonly error?: "timeout" | "callback" }
-  | {
+  | ({
       readonly kind: "defer";
       readonly origin?: "peer";
       readonly priority: "next" | "later";
-      readonly parts: readonly string[];
-      readonly files?: readonly SentFile[];
       readonly isInput: true;
-    }
+    } & SentInput)
   | { readonly kind: "waiting"; readonly isWaiting: boolean; readonly previews: readonly JsonRecord[] }
   | {
       readonly kind: "queueUpdate";
@@ -238,14 +231,20 @@ type Observation = { readonly id: string } & (
         | "expired";
     }
   | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
-  | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
+  /** The owner read these messages as one input; `isJoined` when it did so within an answer it was giving. */
+  | {
+      readonly kind: "inputReceipt";
+      readonly members: readonly string[];
+      readonly step: number;
+      readonly isJoined?: boolean;
+    }
   | ({ readonly kind: "nativeIdentity"; readonly conversation: string } & SessionFacts)
   /** The owner began a turn. One with no id it began by itself, and the turn's end has none either. */
   | { readonly kind: "ownerRead"; readonly step: number }
   /** The owner read this message as part of an answer that is another message's, so it has no end of its own. */
   | { readonly kind: "joined"; readonly step: number }
   /** A queued message is its sender's again. */
-  | { readonly kind: "handedBack"; readonly text?: string }
+  | { readonly kind: "handedBack"; readonly text?: string; readonly isForeign?: boolean }
   /** What the program put back for the person to go on writing. */
   | { readonly kind: "draft"; readonly text: string }
   | { readonly kind: "pickup"; readonly ordinal?: number; readonly count?: number; readonly step: number }
@@ -293,7 +292,6 @@ export type {
   PromptReview,
   RegisteredReview,
   ReviewFailure,
-  SentFile,
   SessionFacts,
   SurfaceAct,
   WorkBlock,

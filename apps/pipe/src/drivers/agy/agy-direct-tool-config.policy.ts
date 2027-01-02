@@ -28,9 +28,16 @@ function leftOutServers(asked: RequestedMcpServers | undefined, launch: readonly
   ];
 }
 
+/** Whether the server `name` is another one than it was: at another address, or no longer served by Desktop itself. */
+function isMoved(before: ParsedMcpServers, now: ParsedMcpServers, name: string): boolean {
+  const address = ({ external }: ParsedMcpServers): string =>
+    JSON.stringify(external.filter((server) => server.name === name));
+  return address(before) !== address(now);
+}
+
 /** Desktop's servers, and those of the launch that Desktop does not name. */
 function registration(asked: ParsedMcpServers, launch: readonly string[]): ParsedMcpServers {
   return withLaunchMcpConfigs(asked, launch);
 }
 
-export { leftOutServers, registration };
+export { isMoved, leftOutServers, registration };

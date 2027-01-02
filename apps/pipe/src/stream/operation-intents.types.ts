@@ -149,10 +149,24 @@ type BoundaryCommand =
       readonly intent: Exclude<OperationIntent, "mcp.status">;
       readonly fields: JsonRecord;
     };
+/** A picture or a document sent with a message, as the bytes of a file of one kind. */
+interface SentFile {
+  readonly extension: string;
+  readonly base64: string;
+}
+/** What is sent for the owner to read. */
+interface SentInput {
+  readonly parts: readonly string[];
+  readonly files?: readonly SentFile[];
+  /** The front end did not send it, so its text never goes into the person's input box. */
+  readonly isForeign?: boolean;
+}
 /** A message that reached nobody, for its sender to take back. */
 interface ReturnedMessage {
   readonly id: string;
   readonly text: string;
+  /** The front end did not send it. */
+  readonly isForeign?: boolean;
 }
 
-export type { BoundaryCommand, OperationIntent, ReturnedMessage, ServerCommand };
+export type { BoundaryCommand, OperationIntent, ReturnedMessage, SentFile, SentInput, ServerCommand };

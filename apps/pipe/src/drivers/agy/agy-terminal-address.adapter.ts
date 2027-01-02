@@ -83,16 +83,20 @@ function ownNews(connection: TerminalOwner, rows: readonly JsonRecord[], row: Js
   connection.outputIds.set(step, parent.id);
 }
 /** The messages one input of AGY's is. While it plans, AGY records an input behind the command that says so. */
-function messagesOf(connection: TerminalOwner, row: JsonRecord, step: number): readonly string[] {
+function messagesOf(
+  connection: TerminalOwner,
+  row: JsonRecord,
+  { step, isJoined }: { readonly step: number; readonly isJoined: boolean },
+): readonly string[] {
   const { keyboard } = connection;
   const { planned } = keyboard.ui.labels;
   const payload = explicitInput(row);
   if (payload === undefined) {
     return [];
   }
-  const group = keyboard.pickup(payload, step);
+  const group = keyboard.pickup(payload, step, isJoined);
   if (group.length === 0 && payload.startsWith(planned)) {
-    return keyboard.pickup(payload.slice(planned.length), step);
+    return keyboard.pickup(payload.slice(planned.length), step, isJoined);
   }
   return group;
 }
@@ -111,7 +115,8 @@ function inputAddress(connection: TerminalOwner, rows: readonly JsonRecord[], ro
   if (parent !== undefined && !isSteer) {
     endBefore(connection, parent.id, prior, parent.step);
   }
-  const group = messagesOf(connection, row, step);
+  const isJoined = isSteer && parent !== undefined && parent.id !== UNASKED;
+  const group = messagesOf(connection, row, { step, isJoined });
   const last = group.at(-1);
   const isOwned = parent !== undefined && (parent.id !== UNASKED || last === undefined);
   const isTakenUp = isOwned && isSteer;

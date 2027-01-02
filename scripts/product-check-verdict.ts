@@ -41,7 +41,7 @@ export const PRODUCT_FILES: readonly string[] = [
 ];
 
 /** How many scenarios those files hold. A scenario added or removed changes this number with it. */
-export const PRODUCT_SCENARIOS = 13;
+export const PRODUCT_SCENARIOS = 14;
 
 /** Where a scenario reads the launcher under test from (`_acp-product-build.adapter.ts`). */
 export const PIPE_UNDER_TEST: string = SEATD_VARIABLE.pipeUnderTest.current;

@@ -58,6 +58,13 @@ interface InboxNote {
   readonly isIntakePending: boolean;
 }
 
+/** Whether the front end did not send this line itself: another session, a program or the seat's inbox did. */
+function isForeignLine(line: JsonRecord): boolean {
+  return (
+    line.seatdInbox === true || line.isSynthetic === true || recordField(line, "origin")?.kind === "peer"
+  );
+}
+
 /** The wake-up source a line names, when it is a wake-up as Desktop draws one: an `isMeta` line with no origin. */
 function wakeupSourceOf(line: JsonRecord): string | undefined {
   if (line.isMeta !== true || line.origin !== undefined) {
@@ -176,4 +183,12 @@ function inboxNoteOf(record: JsonRecord): InboxNote | undefined {
 }
 
 export type { OwnMessage, RecordedAuthor };
-export { inboxNoteOf, ownShownLine, ownUserLine, recordedAuthorOf, STOP_ORIGIN, userReplayFrame };
+export {
+  inboxNoteOf,
+  isForeignLine,
+  ownShownLine,
+  ownUserLine,
+  recordedAuthorOf,
+  STOP_ORIGIN,
+  userReplayFrame,
+};

@@ -10,7 +10,8 @@ import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 
 /*
  * What the stand-in for AGY (`_agy-stand-in.adapter.ts`) finds in the folders it is given: the hooks it runs and the MCP
- * servers it connects to. Like AGY, it keeps a connection once it has it, and asks a server for its tools once.
+ * servers it connects to. Like AGY, it keeps a connection once it has it, and asks a server for its tools once, unless
+ * the server is somewhere else than it was.
  */
 
 const { existsSync, join, readFileSync }: typeof fixture = fixture;
@@ -65,14 +66,17 @@ async function askServer(entry: JsonRecord, method: string): Promise<JsonRecord 
 class StandInServers {
   /** The tools of each server it has a connection to, once it has listed them. */
   readonly tools = new Map<string, readonly string[]>();
-  readonly connected = new Set<string>();
+  /** Where each server is that it has a connection to. */
+  readonly connected = new Map<string, string>();
 
   /** Connects to each server of `folders` that it has no connection to. One with no address is only named. */
   async connect(folders: readonly string[]): Promise<void> {
-    const found = folders.flatMap(serversOf).filter(({ name }) => !this.connected.has(name));
+    const found = folders
+      .flatMap(serversOf)
+      .filter(({ name, entry }) => this.connected.get(name) !== (stringField(entry, "url") ?? ""));
     await Promise.all(
       found.map(async ({ name, entry }) => {
-        this.connected.add(name);
+        this.connected.set(name, stringField(entry, "url") ?? "");
         if (entry.url === undefined) {
           this.tools.set(name, []);
         } else if ((await askServer(entry, "initialize")) !== undefined) {

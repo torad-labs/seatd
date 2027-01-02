@@ -40,11 +40,13 @@ function windows(
   }
   if (event.kind === "handedBack") {
     // The owner stopped and holds this message no more. Desktop counts a message as its own again when it is named
-    // once as sent and then as cancelled.
-    const content = [{ type: "text", text: event.text ?? "" }];
-    projection.write(
-      userReplayFrame(context.sessionId, { message: { role: "user", content } }, { uuid: id }),
-    );
+    // once as sent and then as cancelled. One that Desktop did not send is not shown as the person's.
+    if (event.isForeign !== true) {
+      const content = [{ type: "text", text: event.text ?? "" }];
+      projection.write(
+        userReplayFrame(context.sessionId, { message: { role: "user", content } }, { uuid: id }),
+      );
+    }
     projection.lifecycle(id, "cancelled");
     return;
   }

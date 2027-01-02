@@ -87,7 +87,7 @@ function beginInvocation(connection: TerminalOwner, run: AgyHookRun): void {
     routes.take(run, contextSteps(brief, chatRows(connection)));
   };
   let listing: Promise<void> | undefined;
-  if (!isMidAnswer(chatRows(connection).at(-1))) {
+  if (!isMidAnswer(chatRows(connection))) {
     listing = tools.met();
   }
   if (listing === undefined) {

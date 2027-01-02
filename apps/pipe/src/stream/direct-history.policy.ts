@@ -18,6 +18,8 @@ const VERSION_AT = 14;
 
 /** What the history says beside AGY's own record when AGY read messages of other programs, or never will. */
 interface HistoryNote {
+  /** How many rows of AGY's record the connection has read. Of a later one, its sender is not told of yet. */
+  readonly rows?: number;
   /** AGY's step that read them. The history is told up to there. */
   readonly through?: number;
   /** Who wrote that step, when it is one message of one sender. AGY keeps every input as the person's. */

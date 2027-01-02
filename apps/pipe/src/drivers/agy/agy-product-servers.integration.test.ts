@@ -69,6 +69,7 @@ test("AGY has every server Desktop gives a chat, and what each is, before it ans
   serve(chat, {
     "3f1c-parcels": { says: 'This connector is named "Parcels".', has: "find_parcel" },
     letters: { says: "Letters are read-only.", has: "read_letter" },
+    wiki: { says: "The wiki is here now.", has: "read_page" },
   });
   const opened = await chat.open({
     sdkMcpServers: ["3f1c-parcels", "unreachable"],
@@ -87,14 +88,16 @@ test("AGY has every server Desktop gives a chat, and what each is, before it ans
   const servers = {
     "3f1c-parcels": { type: "sdk", name: "3f1c-parcels" },
     letters: { type: "sdk", name: "letters" },
+    wiki: { type: "sdk", name: "wiki" },
   };
   expect(await chat.request({ subtype: "mcp_set_servers", servers })).toMatchObject({
     subtype: "success",
-    response: { added: ["letters"], removed: expect.arrayContaining(["unreachable", "wiki"]) },
+    response: { added: ["letters"], removed: ["unreachable"] },
   });
   const later = await has(chat, "tools later");
-  expect(later.tools).toMatchObject({ letters: ["read_letter"] });
+  expect(later.tools).toMatchObject({ letters: ["read_letter"], wiki: ["read_page"] });
   expect(later.told).toContain("Letters are read-only.");
+  expect(later.told).toContain("The wiki is here now.");
   expect(later.told).not.toContain("Always say please.");
   await chat.close();
 });

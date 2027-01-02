@@ -84,6 +84,7 @@
     "asked": "ParsedMcpServers",
     "launch": "readonlystring[]",
     "share": "McpShare",
+    "upfront": "ReadonlyMap<string,readonlystring[]>|undefined",
     "described": "newMap<string,SdkMcpManifest>()",
     "awaited": "newMap<string,PromiseWithResolvers<void>>()"
   },
@@ -100,7 +101,8 @@
     "fingerprint": "string",
     "length": "number",
     "kind": "Input[\"kind\"]",
-    "command": "string"
+    "command": "string",
+    "isForeign": "boolean"
   },
   "InteractiveAgy": {
     "finished": "Promise.withResolvers<void>()",

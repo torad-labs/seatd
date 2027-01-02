@@ -109,6 +109,11 @@ function createWitness(root: string): LaunchWitness {
   }
   return made.witness;
 }
+/** The chat's history, which goes on from the chat this one was opened from. */
+function createHistory({ launch, standard, log }: Launch): ReturnType<typeof chatHistory> {
+  const from = launch.fork?.from ?? launch.resume;
+  return chatHistory({ profile: standard.folder, version: launch.version, from, log });
+}
 async function runDirect(options: Launch): Promise<void> {
   const { launch } = options;
   const named = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
@@ -121,12 +126,7 @@ async function runDirect(options: Launch): Promise<void> {
   const sessionId = openedSession(launch);
   const translator = createTranslator(options, sessionId);
   const failed = Promise.withResolvers<never>();
-  const history = chatHistory({
-    profile: options.standard.folder,
-    version: launch.version,
-    from: launch.fork?.from ?? launch.resume,
-    log: options.log,
-  });
+  const history = createHistory(options);
   const presence = createPresence(options, sessionId, (conversation: string, note: HistoryNote): void => {
     void history(conversation, note).catch(failed.reject);
   });
@@ -139,7 +139,8 @@ async function runDirect(options: Launch): Promise<void> {
           translator.tell(event);
           presence.tell(event);
           if (event.kind === "terminal") {
-            void history(adapter.currentOwner()).catch(failed.reject);
+            const read = { rows: adapter.cursor, operations: [] };
+            void history(adapter.currentOwner(), read).catch(failed.reject);
           }
         },
       },
@@ -167,6 +168,8 @@ async function runDirect(options: Launch): Promise<void> {
   } finally {
     const conversation = adapter.currentOwner();
     await binding.close();
+    // A peer may be slow to take the word of its message, so the chat's history does not wait for that.
+    await history(conversation);
     await presence.close();
     await history(conversation);
   }

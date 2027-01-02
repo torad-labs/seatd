@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
@@ -49,7 +50,8 @@ test("only the optional typed config error choice crosses the status boundary", 
 test("catalog status projects tools and journals only the operation and optional boolean", async () => {
   const s = scene();
   try {
-    Object.assign(s.wall.tools, { names: ["local", "pending"] });
+    const asked = parseInitializeMcpRequest({ sdkMcpServers: ["local", "pending"] });
+    Object.assign(s.wall.tools, { asked });
     const tool = { name: "read", description: "Read" };
     await Bun.write(
       fixture.join(s.dir, "mcp", "local", "read.json"),
@@ -70,16 +72,18 @@ test("catalog status projects tools and journals only the operation and optional
     expect(await s.bound.read(status("unavailable", {}))).toBe("separate_interface");
     const bad = { extra: secret, [desktopKeys.withConfigErrors]: secret };
     expect(await s.bound.read(status("bad", bad))).toBe("invalid");
-    expect(
-      await s.bound.read(JSON.stringify(controlRequest("other", "mcp_reconnect", { serverName: secret }))),
-    ).toBe("unverified");
+    const other = (name: string): string =>
+      JSON.stringify(controlRequest(`other-${name}`, name, { serverName: secret }));
+    expect(await s.bound.read(other(desktopKeys.channelEnable))).toBe("unverified");
+    // No server of this session has that name.
+    expect(await s.bound.read(other(desktopKeys.mcpReconnect))).toBe("unavailable");
     const rows = s.db
       .query("select data from exchange where operation='boundary' and phase='attempt' order by seq")
       .values();
     expect(rows.map(([details]) => JSON.parse(String(details)))).toEqual([
       ...queries.map(({ details }) => ({ intent: "mcp.status", ...details })),
       { intent: "mcp.status" },
-      { intent: "mcp.reconnect", fieldCount: 2 },
+      { intent: "mcp.enable_channel", fieldCount: 2 },
     ]);
     expect(JSON.stringify([s.frames, s.db.query("select * from exchange").values()])).not.toContain(secret);
   } finally {

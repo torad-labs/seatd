@@ -36,30 +36,36 @@ function addresses(io: TerminalKeyboard, text: string): readonly string[] {
   const found = keys.map((_, index) => opening(io, text, keys.slice(index)));
   return (found.find(({ isWhole }) => isWhole) ?? found.find(({ ids }) => ids.length > 0))?.ids ?? [];
 }
+/** Where AGY read an input: its own step, and whether that was within an answer it was giving. */
+interface ReadAt {
+  readonly step: number;
+  readonly isJoined: boolean;
+}
 /** One native input may name more than one Desktop UUID. */
-function receipt(io: TerminalKeyboard, text: string, step: number): readonly string[] {
+function receipt(io: TerminalKeyboard, text: string, at: ReadAt): readonly string[] {
   const group = addresses(io, text);
   if (group.length === 0) {
     return group;
   }
-  taken(io, group, step);
+  taken(io, group, at);
   return group;
 }
 
 /** AGY took these messages. Each is told once, then its address is gone. */
-function taken(io: TerminalKeyboard, group: readonly string[], step: number): void {
+function taken(io: TerminalKeyboard, group: readonly string[], { step, isJoined }: ReadAt): void {
   const count = group.length;
-  io.observe({ kind: "inputReceipt", id: required(group[0]), step, members: group });
-  for (const [ordinal, id] of group.entries()) {
-    const address = io.inputIds.get(id);
-    io.inputIds.delete(id);
-    if (io.write?.id === id) {
+  const id = required(group[0]);
+  io.observe({ kind: "inputReceipt", id, step, members: group, ...(isJoined && { isJoined }) });
+  for (const [ordinal, one] of group.entries()) {
+    const address = io.inputIds.get(one);
+    io.inputIds.delete(one);
+    if (io.write?.id === one) {
       io.release(io.write);
     }
     if (address?.kind === "submit") {
-      io.observe({ kind: "ownerRead", id, step });
+      io.observe({ kind: "ownerRead", id: one, step });
     } else {
-      io.observe({ kind: "pickup", id, step, ordinal, count });
+      io.observe({ kind: "pickup", id: one, step, ordinal, count });
     }
   }
   io.keyboardChanged();

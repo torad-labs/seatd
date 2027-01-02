@@ -13,7 +13,7 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import type { Answer, RelayRules } from "./agy-direct-relay.types.ts";
 import { allListed, openRelay } from "./agy-direct-rpc.adapter.ts";
-import { registration } from "./agy-direct-tool-config.policy.ts";
+import { isMoved, registration } from "./agy-direct-tool-config.policy.ts";
 import type { AgyCall } from "./agy-pipe.types.ts";
 import { upfrontNames } from "./agy-tool-lookup.policy.ts";
 import { calledServer } from "./agy-tool-names.policy.ts";
@@ -24,6 +24,14 @@ interface Address {
   withdraw(): void;
 }
 type Change = "local" | "unavailable" | "scope_mismatch" | "io_error";
+/** What Desktop changes of its servers. What it does not name stays, but for the tools declared at once. */
+interface Asked {
+  readonly id: string;
+  readonly asked?: ParsedMcpServers;
+  readonly share?: McpShare;
+  readonly upfront?: DirectTools["upfront"];
+  readonly facts?: JsonRecord;
+}
 
 /** One registration. Only live RPC reply addresses survive between calls. */
 class DirectTools {
@@ -35,6 +43,8 @@ class DirectTools {
   launch: readonly string[] = [];
   /** Which servers Desktop turned off. */
   share: McpShare = EMPTY_SHARE;
+  /** The tools AGY is to declare to its model at once, by server, until Desktop asks for other servers. */
+  upfront: ReadonlyMap<string, readonly string[]> | undefined;
   /**
    * Each server AGY was given, with what it was told of it. AGY keeps its connection to one that is taken away, and
    * asks nothing again when that one comes back, so this is kept as long as the relay is.
@@ -122,13 +132,15 @@ class DirectTools {
   }
 
   /** Writes the folder AGY reads as it starts to answer. What is asked holds only once it is written. */
-  private give(
-    asked: ParsedMcpServers,
-    share: McpShare,
-    upfront?: ReadonlyMap<string, readonly string[]>,
-  ): void {
+  private give(asked: ParsedMcpServers, share: McpShare, upfront: DirectTools["upfront"]): void {
     const parsed = registration(asked, this.launch);
     required(this.folder).write(agyMcpServersOf(parsed, required(this.bridge), share), upfront);
+    for (const name of asked.allNames.filter((one) => isMoved(this.asked, asked, one))) {
+      // Another server by the name of an earlier one: what was said of that one is not true of it.
+      this.came(name);
+      this.described.delete(name);
+    }
+    this.upfront = upfront;
     this.asked = asked;
     this.share = share;
     const given = parsed.allNames.filter((name) => !shareOfServer(share, name).isOff);
@@ -148,7 +160,7 @@ class DirectTools {
   }
   /** Gives AGY what Desktop changed, and tells Desktop when it is given. */
   private change(
-    { id, asked, share, facts }: { id: string; asked: ParsedMcpServers; share: McpShare; facts: JsonRecord },
+    { id, asked = this.asked, share = this.share, upfront, facts = {} }: Asked,
     observe: Observe,
   ): Change {
     if (!(this.folder && this.bridge)) {
@@ -159,7 +171,7 @@ class DirectTools {
       return "scope_mismatch";
     }
     try {
-      this.give(asked, share);
+      this.give(asked, share, upfront);
     } catch (error: unknown) {
       if (!(error instanceof Error)) {
         throw error;
@@ -180,15 +192,14 @@ class DirectTools {
     const added = asked.allNames.filter((name) => !before.includes(name));
     const removed = before.filter((name) => !asked.allNames.includes(name));
     const facts = { added, removed, errors: { ...errors } };
-    return this.change({ id, asked, share: this.share, facts }, observe);
+    return this.change({ id, asked, facts }, observe);
   }
   /** Desktop has a server back. AGY goes to one it has no connection to as it reads the folder again. */
   reconnect(id: string, server: string, observe: Observe): Change {
     if (!this.registered().includes(server)) {
       return "unavailable";
     }
-    const { asked, share } = this;
-    const change = this.change({ id, asked, share, facts: {} }, observe);
+    const change = this.change({ id, upfront: this.upfront }, observe);
     if (change === "local" && this.serves(server) && !this.described.get(server)?.toolsListResult) {
       this.awaited.set(server, Promise.withResolvers());
     }
@@ -198,8 +209,8 @@ class DirectTools {
     if (!this.registered().includes(server)) {
       return "unavailable";
     }
-    const { asked } = this;
-    return this.change({ id, asked, share: shareWith(this.share, server, !isOn), facts: {} }, observe);
+    const share = shareWith(this.share, server, !isOn);
+    return this.change({ id, share, upfront: this.upfront }, observe);
   }
 
   async start(

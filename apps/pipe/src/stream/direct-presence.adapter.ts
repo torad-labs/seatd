@@ -13,7 +13,7 @@ import { openAcpPeerSocket } from "../acp/acp-peer-socket.adapter.ts";
 import { peerUserLine } from "../acp/acp-peer-wire.policy.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import type { AcpShutdownSignals } from "../acp/acp-shutdown-signals.adapter.ts";
-import { recordedAuthorOf, userReplayFrame } from "../acp/acp-user-author.policy.ts";
+import { isForeignLine, recordedAuthorOf, userReplayFrame } from "../acp/acp-user-author.policy.ts";
 import type { HistoryNote } from "./direct-history.policy.ts";
 import type { Observation } from "./operation.types.ts";
 
@@ -46,6 +46,9 @@ interface Foreign {
   settle(outcome: PeerOutcome): void;
 }
 
+/** How AGY came to read a message, in the same words: as an input of its own, or within an answer it was giving. */
+const READ = { alone: "inbox_entered", joined: "absorbed_mid_turn" } as const;
+
 /** Why a message that AGY did not read is out of its queue, in the words Claude Code's own history has for it. */
 const UNREAD = {
   handedBack: "cleared_on_cancel",
@@ -67,25 +70,22 @@ function isOfPeer(line: JsonRecord): boolean {
   return recordField(line, "origin")?.kind === "peer";
 }
 
-function isForeign(line: JsonRecord): boolean {
-  return line.seatdInbox === true || line.isSynthetic === true || isOfPeer(line);
-}
-
 /** What the chat's history says of a message's way through the queue, for whoever waits to see it there. */
 function operationsOf({ line }: Foreign, reason: string): HistoryNote["operations"] {
   const commandUuid = stringField(line, "uuid");
   if (line.seatdInbox === true) {
     return [{ operation: "remove", commandUuid, content: undefined, reason }];
   }
-  if (!isOfPeer(line) || reason !== "inbox_entered") {
+  if (!isOfPeer(line) || (reason !== READ.alone && reason !== READ.joined)) {
     return [];
   }
   const content = stringField(recordField(line, "message"), "content");
   const origin = recordField(line, "origin");
-  return [
-    { operation: "enqueue", commandUuid, content, reason: undefined, origin },
-    { operation: "dequeue", commandUuid, content: undefined, reason: undefined },
-  ];
+  const held = { operation: "enqueue", commandUuid, content, reason: undefined, origin } as const;
+  if (reason === READ.joined) {
+    return [held, { operation: "remove", commandUuid, content: undefined, reason }];
+  }
+  return [held, { operation: "dequeue", commandUuid, content: undefined, reason: undefined }];
 }
 
 class ChatPresence {
@@ -124,7 +124,7 @@ class ChatPresence {
     }
     const given = stringField(frame, "uuid") ?? "";
     if (given !== "") {
-      if (isForeign(frame)) {
+      if (isForeignLine(frame)) {
         this.unread.set(given, { line: frame, settle: (): void => undefined });
       }
       return line;
@@ -162,13 +162,15 @@ class ChatPresence {
 
   tell(event: Observation): void {
     switch (event.kind) {
+      case "ready":
       case "nativeIdentity":
-        this.conversation = event.conversation;
+        // AGY names a conversation it goes on with as the chat opens, and one it begins with its first input.
+        this.conversation = event.conversation ?? this.conversation;
         this.write();
         return;
       case "inputReceipt":
         this.mark(true);
-        this.wasRead(event.members, event.step);
+        this.wasRead(event);
         return;
       case "ownerRead":
         this.mark(true);
@@ -176,6 +178,10 @@ class ChatPresence {
       case "terminal":
         if (event.isIdle === true) {
           this.mark(false);
+        }
+        if (event.status === "interrupted") {
+          // AGY dropped it before it read it. Of one it read there is nothing left to tell.
+          this.wasNotRead(event.id, UNREAD.handedBack);
         }
         return;
       case "handedBack":
@@ -243,7 +249,7 @@ class ChatPresence {
   }
 
   /** AGY read these messages as one input of its own. */
-  private wasRead(members: readonly string[], step: number): void {
+  private wasRead({ members, step, isJoined }: Extract<Observation, { kind: "inputReceipt" }>): void {
     const read = members.flatMap((id) => this.release(id) ?? []);
     const [first] = read;
     if (first === undefined) {
@@ -253,11 +259,15 @@ class ChatPresence {
       this.options.show(userReplayFrame(this.sessionId(), line, { uuid: stringField(line, "uuid") ?? "" }));
       settle({ status: "delivered" });
     }
+    let reason: string = READ.alone;
+    if (isJoined === true) {
+      reason = READ.joined;
+    }
     this.keep({
       through: step,
       // An input that holds more than one message has no one author.
       ...(members.length === 1 && { author: recordedAuthorOf(first.line) }),
-      operations: read.flatMap((message) => operationsOf(message, "inbox_entered")),
+      operations: read.flatMap((message) => operationsOf(message, reason)),
     });
   }
 

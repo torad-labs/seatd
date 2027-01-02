@@ -1,6 +1,6 @@
 import type { Command, Dispatch, Observe, PromptReview } from "../../stream/operation.types.ts";
 import { editor, type View } from "./agy-editor.policy.ts";
-import type { Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
+import type { HandedBack, Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
 import { chooseMode } from "./agy-terminal-mode.service.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { handBack } from "./agy-terminal-recall.service.ts";
@@ -124,9 +124,8 @@ class TerminalDelivery {
     }
     this.inputIds.clear();
   }
-  /** AGY, stopped, holds no message. Those it put in its editor, as `text`, go back to their sender, and the
-   * names of those it dropped before they began are returned. */
-  handBack(text: string): string[] {
+  /** AGY, stopped, holds no message. Those it put in its editor, as `text`, go back to their sender. */
+  handBack(text: string): HandedBack {
     return handBack(this, text);
   }
   /** One of AGY's own commands, typed whole. AGY ignores an Enter that follows it too soon, as after any other. */
@@ -170,9 +169,9 @@ class TerminalDelivery {
     this.observe({ kind: "ack", id, facts: { source: "native_key", sends: "all_queued" } });
     return "local";
   }
-  // One native input may name more than one Desktop UUID.
-  pickup(text: string, step: number): readonly string[] {
-    return receipt(this, text, step);
+  // One native input may name more than one Desktop UUID. AGY may read it within an answer it is giving.
+  pickup(text: string, step: number, isJoined = false): readonly string[] {
+    return receipt(this, text, { step, isJoined });
   }
 }
 

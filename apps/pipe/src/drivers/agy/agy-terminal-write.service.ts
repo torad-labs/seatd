@@ -96,6 +96,7 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
     fingerprint: w.fingerprint,
     length: w.length,
     kind: command.kind,
+    ...(command.isForeign === true && { isForeign: true }),
   });
   io.lastEnter = io.clock();
   let selectedEnter: string;

@@ -103,6 +103,7 @@ function namedToolsOf(tools: readonly JsonRecord[]): readonly { name: string; to
 const CALLING_SECTION = [
   "## How Claude Desktop's tools are called here",
   'Claude Desktop names its tools `mcp__<server>__<tool>`. Here each one is the tool `<tool>` of the MCP server `<server>`, called with `call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`). No tool of these servers is declared to you under a name of its own, and none goes through a `call_tool` tool.',
+  "These servers connect as you begin to answer, so `call_mcp_tool` may be missing from the tools declared to you in the first step of an answer. That is no sign that they are unavailable: it is declared to you from your next step on. When you need one of their tools and `call_mcp_tool` is not declared yet, read that tool's schema file first, which is a step of its own, and then call the tool. Never say that a tool listed here cannot be called before you have tried it.",
   "A tool whose description and input schema are written below is called from what is written. Any other tool's whole description and input schema are in its schema file, `<appDataDir>/mcp/<server>/<tool>.json`, the folder your MCP server list describes: read that file before your first call to the tool.",
 ];
 

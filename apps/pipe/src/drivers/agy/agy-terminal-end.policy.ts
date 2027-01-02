@@ -9,8 +9,12 @@ function opensAnswer(row: JsonRecord): boolean {
   return row.type === "USER_INPUT" || row.type === "SYSTEM_MESSAGE";
 }
 
-/** Whether AGY is in the middle of an answer by the newest row of its record: it called a tool, or has the result. */
-function isMidAnswer(newest: JsonRecord | undefined): boolean {
+/**
+ * Whether AGY is in the middle of an answer by the newest row of its record: it called a tool, or has the result. That
+ * it made the chat shorter says nothing of it, which it also does before it starts an answer.
+ */
+function isMidAnswer(rows: readonly JsonRecord[]): boolean {
+  const newest = rows.findLast((row) => row.type !== "CHECKPOINT");
   if (newest === undefined || opensAnswer(newest)) {
     return false;
   }
@@ -27,7 +31,8 @@ function terminalHook(run: AgyHookRun): boolean {
     run.termination !== "continuing"
   );
 }
-const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
+// Up to the last end mark: the message may have one in it.
+const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*)\n<\/USER_REQUEST>(?:\n|$)/u;
 /** What the person sent, without what AGY wrote around it. */
 function explicitInput(row: JsonRecord): string | undefined {
   if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {

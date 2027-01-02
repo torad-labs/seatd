@@ -36,7 +36,9 @@ async function writeHistory(history: ChatHistory, conversation: string, note?: H
   const through = note?.through ?? Number.POSITIVE_INFINITY;
   const rows = ownerRows(
     `${history.profile}/brain/${conversation}/.system_generated/logs/transcript_full.jsonl`,
-  )?.filter((row) => typeof row.step_index !== "number" || row.step_index <= through);
+  )
+    ?.slice(0, note?.rows)
+    .filter((row) => typeof row.step_index !== "number" || row.step_index <= through);
   if (path === undefined || rows === undefined) {
     return;
   }

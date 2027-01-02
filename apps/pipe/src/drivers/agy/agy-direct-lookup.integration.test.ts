@@ -225,9 +225,13 @@ test("every server a launch names is registered once, under its own name, in the
       expect(await res.json()).toMatchObject({ id });
     }
     expect(observed.filter((e) => e.kind === "toolsListed").map((e) => e.server)).toEqual(names);
+    // Turning one off changes nothing of the others.
+    expect(service.switch("switch", "plain", false, (event) => observed.push(event))).toBe("local");
+    expect(registered().plain).toBeUndefined();
+    expect(required(registered().Desk).tools).toEqual({ last: { eager: true } });
     const next = parseInitializeMcpRequest({ sdkMcpServers: ["plain", "new"] });
     expect(service.replace("replace", next, (event) => observed.push(event))).toBe("local");
-    expect(new Set(Object.keys(registered()))).toEqual(new Set(["new", "plain"]));
+    expect(Object.keys(registered())).toEqual(["new"]);
   } finally {
     service.close();
   }

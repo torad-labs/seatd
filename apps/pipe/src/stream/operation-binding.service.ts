@@ -130,7 +130,8 @@ function handoff(
     const takeBack = (stop: Event): void => {
       if (stop instanceof CustomEvent && command.kind === "defer") {
         isTaken = true;
-        stop.detail.push({ id: command.id, text: command.parts.join("") });
+        const { id, isForeign } = command;
+        stop.detail.push({ id, text: command.parts.join(""), ...(isForeign === true && { isForeign }) });
         signal.removeEventListener("abort", abort);
         resolve("local");
       }
