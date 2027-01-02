@@ -46,7 +46,7 @@ async function runAcpProcess(
     lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
     isStandIn: bridge.isLaunched,
     peerSocket: bridge.peerSocket,
-    standard: desktopOwner(launch),
+    standard: desktopOwner(launch, Bun.env.HOME),
     prefix: bridge.prefix,
     binary: bridge.binary,
     launch,
