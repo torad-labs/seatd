@@ -13,6 +13,7 @@ import { hasWork, type View } from "./agy-editor.policy.ts";
 import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import { idle, pickerEditor } from "./agy-picker.policy.ts";
+import { withTypedSkill } from "./agy-terminal-context.adapter.ts";
 import { dispatchTerminal } from "./agy-terminal-dispatch.adapter.ts";
 import { withFiles } from "./agy-terminal-files.adapter.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
@@ -115,8 +116,13 @@ class InteractiveAgy implements OperationAdapter {
     return this.keyboard.writable(command);
   }
   sendInput(command: Input): Dispatch {
+    const typed = withTypedSkill(
+      command,
+      { cwd: this.routes.cwd, places: this.options.claude },
+      this.options.log,
+    );
     return this.keyboard.submit(
-      withFiles(this.options.witness.dir, command),
+      withFiles(this.options.witness.dir, typed),
       this.routes.reviewPrompt(command.parts.join(""), () => this.isStopped),
       this.queueKey === "send-immediately",
     );

@@ -11,7 +11,11 @@ import { createLaunchWitnessDirSync } from "../adapters/host-files/launch-witnes
 import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ASKED_MARK, hooksFileOf } from "../drivers/agy/agy-hooks-file.policy.ts";
-import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
+import {
+  ACP_LAUNCH_HOOK_FLAG,
+  ACP_LAUNCH_START_FLAG,
+  CLAUDE_HOOK_FLAG,
+} from "../pipe/pipe-model-launch.policy.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
@@ -147,7 +151,12 @@ function makeLaunchWitness(
   }
   try {
     createLaunchWitnessDirSync(place.root, place.name, {
-      hooksJson: JSON.stringify(hooksFileOf(hookArgv.map(shellWord).join(" "))),
+      hooksJson: JSON.stringify(
+        hooksFileOf(
+          hookArgv.map(shellWord).join(" "),
+          [...commandPrefix, CLAUDE_HOOK_FLAG].map(shellWord).join(" "),
+        ),
+      ),
       shims,
     });
   } catch (error: unknown) {

@@ -154,6 +154,7 @@
     "model": "string|undefined",
     "effort": "string|undefined",
     "launch": "ClaudeLaunchArgs",
+    "claude": "ClaudePlaces",
     "witness": "LaunchWitness"
   },
   "Pick": {

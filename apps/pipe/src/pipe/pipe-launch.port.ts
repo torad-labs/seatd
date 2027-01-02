@@ -24,6 +24,8 @@ interface PipeCommandBindings {
   runAcpLaunchHook(argv: readonly string[]): Promise<number>;
   /** What a launch shim asks for its own start (`acp/acp-launch-start.adapter.ts`). */
   runAcpLaunchStart(argv: readonly string[]): number;
+  /** The person's Claude Code hooks for one of `agy`'s hooks (`acp/acp-claude-hook.adapter.ts`). */
+  runClaudeHook(): Promise<number>;
   runCodex(argv: readonly string[]): Promise<number>;
   runSyncAgy(argv: readonly string[]): Promise<void>;
 }

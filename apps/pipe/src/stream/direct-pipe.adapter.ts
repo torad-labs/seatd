@@ -2,6 +2,7 @@ import { isHostSession } from "@seatd/protocol/host-session";
 import type { ClaudeLaunchArgs } from "../acp/acp.types.ts";
 import { processAgyChildren } from "../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../acp/acp-agy-state.adapter.ts";
+import { claudeConfigDirOf } from "../acp/acp-files.adapter.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import {
   type LaunchWitness,
@@ -207,6 +208,11 @@ async function createAdapter(options: Launch, witness: LaunchWitness): Promise<I
     effort: launch.effort,
     prefix: options.prefix,
     launch,
+    claude: {
+      configDir: claudeConfigDirOf(Bun.env),
+      homeDir: Bun.env.HOME,
+      pluginDir: Bun.env.CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR,
+    },
     log: options.log,
     witness,
   });
