@@ -2103,18 +2103,16 @@ starts another to draw its windows, as a script does, is shown by that one's.
   turn, with the request's `id` if it had one. `{"type":"done"}` says that macOS or the program took it; what came of it
   is in a later picture or tree. `{"type":"refused","reason":"…"}` says that nothing was done, as while the program
   shows no window. `{"type":"unknown","reason":"…"}` says that the program did not answer within two seconds, as one
-  that opens a question does not, or said only that something failed: it may have been done, so look before you ask again. Requests go to the program
-  alone: your pointer stays where it is.
+  that opens a question does not, or said only that something failed: it may have been done, so look before you ask again. Requests go through accessibility, so they reach the
+  program also while it is not in front, and your pointer stays where it is. macOS throws away a click or a key sent to
+  a program that is not in front, or only brings it forward, so seatd sends none.
 
 | Request | Fields | Does |
 |---|---|---|
 | `tree` | | Answers `{"type":"tree","tree":N,"windows":[…]}`: what the program tells a screen reader, each element with its number `element`, `role`, `title`, `description`, `value`, `isEnabled`, `frame` (`[x, y, width, height]`), `actions` and `children`. `isCut` is true when it is not whole: more than 5000 elements, more than 200 deep, or the program stopped answering. |
 | `press` | `tree`, `element`, `action` | Presses a button, a box or a link of the last tree, or does another of the element's `actions`. |
 | `set` | `tree`, `element`, `value` | Puts text in an element of the last tree. |
-| `click` | `x`, `y`, `button`, `count` | Clicks: `left` or `right`, once to three times. A program that is not in front may ignore a click in text, as it does yours when that only brings it to the front: `press` and `set` always reach it. |
-| `scroll` | `x`, `y`, `down`, `right` | Moves the scroll bar of what is there by that many points. What shows macOS no scroll bar, as many web pages do, is refused: press `page_down` or an element's own action there. |
-| `key` | `key`, `modifiers` | Presses one key, by its name on a US keyboard, with any of `command`, `shift`, `option` and `control`. |
-| `text` | `text` | Types text, in any script. |
+| `scroll` | `x`, `y`, `down`, `right` | Moves the scroll bar of what is there by that many points. What shows macOS no scroll bar, as many web pages do, is refused: press an element's own action there. |
 
 - **Permission.** macOS lets a program record the screen only once you allowed it, and act in other programs only once
   you allowed that too, in System Settings, Privacy & Security, under *Screen & System Audio Recording* and

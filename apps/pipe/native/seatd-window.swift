@@ -31,12 +31,6 @@ let mostElements = 5000
 let mostDeep = 200
 /// A program that answers no question of the system's within this many seconds is not waited for.
 let answerWithin: Float = 2
-/// How long a click holds the button, in microseconds, as a quick finger does.
-let holdFor: useconds_t = 25_000
-/// How long the pointer rests where it clicks before it presses, in microseconds.
-let moveFor: useconds_t = 8_000
-/// The system takes this many UTF-16 units of typed text in one event.
-let textPiece = 20
 let pictureQuality = 0.7
 
 func say(_ text: String) {
@@ -399,18 +393,8 @@ struct Refusal: Error {
   var type = "refused"
 }
 
-let keyCodes: [String: CGKeyCode] = [
-  "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "forward_delete": 117, "home": 115, "end": 119,
-  "page_up": 116, "page_down": 121, "left": 123, "right": 124, "down": 125, "up": 126,
-  "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "i": 34, "j": 38, "k": 40, "l": 37, "m": 46,
-  "n": 45, "o": 31, "p": 35, "q": 12, "r": 15, "s": 1, "t": 17, "u": 32, "v": 9, "w": 13, "x": 7, "y": 16, "z": 6,
-  "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25,
-]
-let modifierFlags: [String: CGEventFlags] = [
-  "command": .maskCommand, "shift": .maskShift, "option": .maskAlternate, "control": .maskControl,
-]
-
-/// Does in the program what a line asks. Events go to the program itself, so the person's own pointer stays put.
+/// Does in the program what a line asks, through accessibility, which reaches a program also while it is not in front.
+/// A click or a key sent to such a program is thrown away, or only brings it to the front, so none is sent.
 final class Requests {
   private let tree: Tree?
 
@@ -444,10 +428,7 @@ final class Requests {
     guard let tree else { throw Refusal(reason: "the launch was not given --accessibility") }
     switch asked["type"] as? String {
     case "tree": return tree.read(of: try program())
-    case "click": try click(asked)
     case "scroll": try scroll(asked, in: tree)
-    case "key": try key(asked)
-    case "text": try text(asked)
     case "press":
       let action = asked["action"] as? String ?? kAXPressAction
       try act(on: element(asked, in: tree)) { AXUIElementPerformAction($0, action as CFString) }
@@ -457,7 +438,7 @@ final class Requests {
         AXUIElementSetAttributeValue($0, kAXValueAttribute as CFString, value as CFString)
       }
     default:
-      throw Refusal(reason: "type is none of tree, click, scroll, key, text, press and set")
+      throw Refusal(reason: "type is none of tree, press, set and scroll")
     }
     return ["type": "done"]
   }
@@ -490,62 +471,6 @@ final class Requests {
     return place.screenPoint(CGPoint(x: x, y: y))
   }
 
-  private func post(_ event: CGEvent?) throws {
-    guard let event else { throw Refusal(reason: "the system made no event of it") }
-    event.postToPid(try program())
-  }
-
-  /// The program's front window at a point, and its place on the screen. A click that does not come from the pointer has
-  /// to name it.
-  private func window(at point: CGPoint) throws -> (number: Int, frame: CGRect)? {
-    let pid = try program()
-    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] ?? []
-    for window in windows where window[kCGWindowOwnerPID] as? pid_t == pid {
-      if let bounds = window[kCGWindowBounds], let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary),
-        frame.contains(point), let number = window[kCGWindowNumber] as? Int
-      {
-        return (number, frame)
-      }
-    }
-    return nil
-  }
-
-  private func click(_ asked: [String: Any]) throws {
-    let at = try point(asked)
-    guard let window = try window(at: at) else { throw Refusal(reason: "the program has no window there") }
-    let isRight = asked["button"] as? String == "right"
-    let down: NSEvent.EventType = isRight ? .rightMouseDown : .leftMouseDown
-    let up: NSEvent.EventType = isRight ? .rightMouseUp : .leftMouseUp
-    try post(mouse(.mouseMoved, at: at, in: window, number: 0, count: 0))
-    usleep(moveFor)
-    for count in 1...max(1, min(3, asked["count"] as? Int ?? 1)) {
-      // The press and the release of one click share a number, and the next click has another.
-      let number = now() % Int(Int32.max)
-      try post(mouse(down, at: at, in: window, number: number, count: count))
-      usleep(holdFor)
-      // Made after the hold: an event carries the time it was made, and a program may measure the press by it.
-      try post(mouse(up, at: at, in: window, number: number, count: count))
-    }
-  }
-
-  /// A pointer event of AppKit's, which alone carries the window's number: without it the program gives the event to no
-  /// window. Its point is counted from the window's upper left corner, and upwards from the lower edge of the main display.
-  private func mouse(
-    _ kind: NSEvent.EventType, at: CGPoint, in window: (number: Int, frame: CGRect), number: Int, count: Int
-  ) throws -> CGEvent? {
-    let inWindow = CGPoint(
-      x: at.x - window.frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - (at.y - window.frame.minY))
-    let isPressed = kind == .leftMouseDown || kind == .rightMouseDown
-    let event = NSEvent.mouseEvent(
-      with: kind, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.number, context: nil, eventNumber: number, clickCount: count, pressure: isPressed ? 1 : 0
-    )?.cgEvent
-    event?.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(try program()))
-    event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.number))
-    event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.number))
-    return event
-  }
-
   private func scroll(_ asked: [String: Any], in tree: Tree) throws {
     let at = try point(asked)
     let pid = try program()
@@ -553,50 +478,13 @@ final class Requests {
       (way, name) -> (bar: AXUIElement, value: Double)? in
       guard let distance = asked[way] as? Double, distance != 0 else { return nil }
       guard let found = tree.bar(name, of: pid, at: at, by: distance) else {
-        throw Refusal(reason: "nothing there has a scroll bar for \(way); press an element's own action or a key instead")
+        throw Refusal(reason: "nothing there has a scroll bar for \(way); press its own action instead")
       }
       return found
     }
     for (bar, value) in bars {
       try act(on: bar) { AXUIElementSetAttributeValue($0, kAXValueAttribute as CFString, value as CFNumber) }
     }
-  }
-
-  private func key(_ asked: [String: Any]) throws {
-    guard let name = asked["key"] as? String, let code = keyCodes[name] else {
-      throw Refusal(reason: "key is none of \(keyCodes.keys.sorted().joined(separator: ", "))")
-    }
-    var flags: CGEventFlags = []
-    for modifier in asked["modifiers"] as? [String] ?? [] {
-      guard let flag = modifierFlags[modifier] else { throw Refusal(reason: "there is no modifier \(modifier)") }
-      flags.insert(flag)
-    }
-    for isDown in [true, false] {
-      let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: isDown)
-      event?.flags = flags
-      try post(event)
-    }
-  }
-
-  private func text(_ asked: [String: Any]) throws {
-    guard let text = asked["text"] as? String else { throw Refusal(reason: "text needs the text to type") }
-    var piece: [UInt16] = []
-    func send() throws {
-      for isDown in [true, false] where !piece.isEmpty {
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: isDown)
-        event?.flags = []
-        event?.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
-        try post(event)
-      }
-      piece = []
-    }
-    // A character is never cut in two.
-    for character in text {
-      let units = Array(String(character).utf16)
-      if piece.count + units.count > textPiece { try send() }
-      piece += units
-    }
-    try send()
   }
 }
 

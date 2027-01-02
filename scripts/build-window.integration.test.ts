@@ -32,7 +32,7 @@ const SHOWN: object = {
   isStarted: true,
   isPermissionNamed: false,
   isPictured: true,
-  answers: ["done", "done", "done", "refused", "done", "done", "done"],
+  answers: ["done", "done", "done", "refused", "done"],
 };
 const NOT_SHOWN: object = {
   exit: NOT_STARTED,
@@ -47,7 +47,6 @@ const EXPECTED: ReadonlyMap<number, object> = new Map([
   [NOT_ALLOWED, NOT_SHOWN],
 ]);
 const TYPED = "typed by seatd";
-const MORE = "é!";
 /** As many points as the page is scrolled, towards its beginning. */
 const UP = -300;
 
@@ -213,7 +212,7 @@ async function actIn(shown: Shown): Promise<Acted> {
   const box = await shown.element("the box", "AXCheckBox", ({ value }) => value === 0);
   const pressed = await shown.ask({ type: "press", tree: box.tree, element: box.found.element });
   const ticked = await shown.element("the box ticked", "AXCheckBox", ({ value }) => value === 1);
-  const clicked = await shown.ask({ type: "click", ...middleOf(ticked.found) });
+  const pressedAgain = await shown.ask({ type: "press", tree: ticked.tree, element: ticked.found.element });
   await shown.element("the box clear again", "AXCheckBox", ({ value }) => value === 0);
 
   const field = await shown.element("the field", "AXTextField", () => true);
@@ -222,17 +221,12 @@ async function actIn(shown: Shown): Promise<Acted> {
   await shown.element("the text that was set", "AXTextField", ({ value }) => value === TYPED);
   // The elements of a tree are gone with the next one.
   const late = await shown.ask(setting);
-  await shown.ask({ type: "click", ...middleOf(field.found) });
-  const typed = await shown.ask({ type: "text", text: MORE });
-  await shown.element("the text that was typed", "AXTextField", ({ value }) => String(value).includes(MORE));
-  const erased = await shown.ask({ type: "key", key: "delete" });
-  await shown.element("the typed text erased", "AXTextField", ({ value }) => value === TYPED);
 
   const page = await shown.element("the page", "AXScrollArea", () => true);
   const end = await shown.element("its scroll bar", "AXScrollBar", () => true);
   const scrolled = await shown.ask({ type: "scroll", ...middleOf(page.found), down: UP });
   await shown.element("the page scrolled", "AXScrollBar", ({ value }) => value !== end.found.value);
-  return { picture, answers: [pressed, clicked, set, late, typed, erased, scrolled] };
+  return { picture, answers: [pressed, pressedAgain, set, late, scrolled] };
 }
 
 /** What a launch does here: shows its window until it is stopped, or ends by itself where nobody allowed it. */
