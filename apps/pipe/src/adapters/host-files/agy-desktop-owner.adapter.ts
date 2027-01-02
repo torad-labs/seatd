@@ -29,8 +29,12 @@ interface DesktopOwner {
 // Select exactly once, before reading any frame or starting AGY. Never switch an
 // existing owner. Whatever a launch asks for, AGY runs on its terminal: what it has
 // no place for is named in the opening.
-function resolveDesktopOwner(launch: ClaudeLaunchArgs, profileName: string): DesktopOwner | undefined {
-  if (!Bun.env.HOME) {
+function resolveDesktopOwner(
+  launch: ClaudeLaunchArgs,
+  profileName: string,
+  home: string | undefined,
+): DesktopOwner | undefined {
+  if (home === undefined || home.length === 0) {
     return;
   }
   const { permissionMode, fork } = launch;
@@ -44,7 +48,7 @@ function resolveDesktopOwner(launch: ClaudeLaunchArgs, profileName: string): Des
     omitted.push("resumeSessionAt");
   }
   try {
-    const files = desktopFiles(realpathSync(Bun.env.HOME), profileName);
+    const files = desktopFiles(realpathSync(home), profileName);
     return (
       files && {
         ...files,
