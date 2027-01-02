@@ -61,6 +61,10 @@ pipe changes. The terminal's bytes are the program's output in the same frames, 
 on a terminal and how large, and what a client sends is typed. There is no terminal beside the pipe, and no second
 stream.
 
+A program with windows is the same again: `--window` has the launcher hold a recorder, whose pictures are the program's
+output and who passes on what a client asks to be done in them
+([CLI reference](cli-reference.md#a-program-with-windows)). The pipe carries the recorder's lines and reads none.
+
 A program with no adapter gets exactly this: its output, its processes, its exit. seatd adds no meaning it does not
 know.
 

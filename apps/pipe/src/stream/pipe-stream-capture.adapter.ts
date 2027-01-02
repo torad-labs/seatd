@@ -3,6 +3,7 @@ import { PipeLineFramer } from "@seatd/protocol/pipe-line-framer";
 import type {
   PipeOutputFrameBody,
   PipeProcessTerminal,
+  PipeProcessWindow,
   PipeStreamV2Descriptor,
 } from "@seatd/protocol/pipe-stream.types";
 import type { ChildSubscriber, OutputCut } from "../pipe/pipe-child-capture.adapter.ts";
@@ -46,6 +47,8 @@ function recordStreamChild(
     readonly cwd: string;
     /** The terminal the launcher holds for this program, which its frames then say. */
     readonly terminal?: PipeProcessTerminal | undefined;
+    /** How the launcher shows this program's windows, which its frames then say. */
+    readonly window?: PipeProcessWindow | undefined;
   },
 ): ChildSubscriber {
   const { journal, timer, parentPid } = run;
@@ -57,6 +60,7 @@ function recordStreamChild(
     cwd: program.cwd,
     coverage: "partial",
     ...(program.terminal !== undefined && { terminal: program.terminal }),
+    ...(program.window !== undefined && { window: program.window }),
   } as const;
   const stop = observeProcesses({ ...run, generation: child }, program.pid);
   const record = (body: PipeOutputFrameBody): void => {

@@ -197,6 +197,8 @@ jobs:
               codesign -v "$proof/${full}/libseatd_screen.dylib"
               codesign -v "$proof/slim/seatd-pipe"
               codesign -v "$proof/slim/libseatd_screen.dylib"
+              codesign -v "$proof/${full}/seatd-window"
+              codesign -v "$proof/slim/seatd-window"
               ;;
           esac
 

@@ -579,6 +579,7 @@ Without systemd (macOS), restart the daemon as in step 3. See
      ln -sf seatd ~/.local/lib/seatd/$app
    done
    install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
+   [ ! -f seatd-window ] || install -m 0755 seatd-window ~/.local/lib/seatd/
    ```
 
    `install` replaces each file instead of writing into it, so the running processes keep the files they have

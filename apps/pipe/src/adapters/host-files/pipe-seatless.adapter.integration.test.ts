@@ -11,6 +11,9 @@ const KILLED = 137;
 const NOT_FOUND = 127;
 const USAGE = 2;
 const LINGER_SECONDS = 2.5;
+const LAST_EXIT = 37;
+const STOPPED = 143;
+const RACES = 8;
 /** Past the moment in which a launcher still passes on a stop its whole group was sent. */
 const HEARD_MS = 200;
 const PID = /^\d+$/u;
@@ -176,6 +179,44 @@ test("a stop reaches the program once, sent to the launcher alone or to a whole 
       }
       expect(heard, flags.join(" ")).toBe("stop\n");
       expect(await child.exited).toBe(0);
+    }
+  });
+});
+
+test("a stop of the whole group costs neither the program's exit nor what it left running still says", async () => {
+  await inFolder(async (root) => {
+    const left = "trap '' TERM; (sleep 1; echo last) &";
+    const script = `${left} trap 'exit ${LAST_EXIT}' TERM; echo ready; while :; do sleep 0.1; done`;
+    // The launcher may see the program end before it hears of the stop itself, so several are stopped.
+    const ends = Array.from({ length: RACES }, async () => {
+      const child = launch(["/bin/sh", "-c", script], {
+        root,
+        flags: ["--group-stops"],
+        isGroupLeader: true,
+      });
+      const reader = child.stdout.getReader();
+      const first = new TextDecoder().decode((await reader.read()).value);
+      process.kill(-child.pid, "SIGTERM");
+      const last = new TextDecoder().decode((await reader.read()).value);
+      return `${first}${last}${await child.exited}`;
+    });
+    expect(new Set(await Promise.all(ends))).toEqual(new Set([`ready\nlast\n${LAST_EXIT}`]));
+  });
+});
+
+test("a launcher whose program ended on its group's stop ends on the next, though something still holds the output", async () => {
+  await inFolder(async (root) => {
+    const script = `trap '' TERM; sleep 600 & trap 'exit ${LAST_EXIT}' TERM; echo ready; while :; do sleep 0.1; done`;
+    const child = launch(["/bin/sh", "-c", script], { root, flags: ["--group-stops"], isGroupLeader: true });
+    try {
+      await child.stdout.getReader().read();
+      const exit = await until(() => {
+        process.kill(-child.pid, "SIGTERM");
+        return child.exitCode ?? undefined;
+      });
+      expect(exit).toBe(STOPPED);
+    } finally {
+      process.kill(-child.pid, "SIGKILL");
     }
   });
 });

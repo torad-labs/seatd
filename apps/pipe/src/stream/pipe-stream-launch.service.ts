@@ -46,6 +46,7 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
       signals: deps.signals,
       callerInput: deps.callerInput,
       terminal: asked.terminal,
+      window: asked.window,
       seatless: seatlessOf(asked),
     });
   }
@@ -156,6 +157,7 @@ function open(
     isManaged,
     isScoped: asked.isScoped === true,
     terminal: asked.terminal,
+    window: asked.window,
     seatless: seatlessOf(asked),
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),

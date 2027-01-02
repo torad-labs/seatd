@@ -10,6 +10,14 @@ export const APPLETS = [
   "seatd-workflows",
 ];
 
+/** The recorder the pipe shows windows with, in a Mac's build alone. */
+export function recordersOf(platform: string): string[] {
+  if (platform === "darwin") {
+    return ["seatd-window"];
+  }
+  return [];
+}
+
 /** Service files copied from the full build on each platform. */
 export function serviceFilesOf(platform: string): string[] {
   const services = ["seatd", "seatd-holder", "seatd-web"];

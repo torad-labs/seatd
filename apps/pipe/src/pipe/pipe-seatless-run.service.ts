@@ -99,24 +99,29 @@ function endTogether(
 
 /**
  * Hands the program the stops the launcher is sent. A starter that stops the launcher's whole group has reached the
- * program already, and a second stop would cut short what it does on the first.
+ * program already, and a second stop would cut short what it does on the first. The launcher may hear of that stop only
+ * after it ended the program, with the program's last words still to pass on. So one stop heard after the end is taken
+ * to be that one, and the next is the launcher's own.
  */
 function passStops(asked: PipeOptions, deps: PipeRunDeps, child: PipeChild): () => void {
-  let isHeardByBoth = false;
-  let cancel = (): void => undefined;
-  if (asked.isStoppedAsGroup === true && deps.ownGroup !== undefined) {
-    cancel = deps.timer.after(STARTING_MS, () => {
-      isHeardByBoth = true;
-    });
+  if (asked.isStoppedAsGroup !== true || deps.ownGroup === undefined) {
+    return deps.onSignal((signal) => child.signal(signal));
   }
+  let isHeardByBoth = false;
+  let isOver = false;
+  const cancel = deps.timer.after(STARTING_MS, () => {
+    isHeardByBoth = true;
+  });
   const release = deps.onSignal((signal) => {
-    if (!isHeardByBoth) {
+    if (isOver) {
+      release();
+    } else if (!isHeardByBoth) {
       child.signal(signal);
     }
   });
   return (): void => {
     cancel();
-    release();
+    isOver = true;
   };
 }
 
