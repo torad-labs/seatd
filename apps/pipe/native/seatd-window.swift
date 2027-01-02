@@ -31,6 +31,8 @@ let mostElements = 5000
 let mostDeep = 200
 /// A program that answers no question of the system's within this many seconds is not waited for.
 let answerWithin: Float = 2
+/// How long a click holds the button, in microseconds, as a quick finger does.
+let holdFor: useconds_t = 25_000
 /// The system takes this many UTF-16 units of typed text in one event.
 let textPiece = 20
 let pictureQuality = 0.7
@@ -297,6 +299,43 @@ final class Tree {
     tree == number && elements.indices.contains(index) ? elements[index] : nil
   }
 
+  /// The scroll bar that moves what is at a point, and the value that moves it by so many points. The system throws away
+  /// a turn of the wheel that is sent to one program, so its page is moved by its bar.
+  func bar(_ name: String, of pid: pid_t, at point: CGPoint, by distance: Double) -> (bar: AXUIElement, value: Double)? {
+    isSilent = false
+    var found: AXUIElement?
+    let program = AXUIElementCreateApplication(pid)
+    guard AXUIElementCopyElementAtPosition(program, Float(point.x), Float(point.y), &found) == .success else { return nil }
+    for _ in 0..<mostDeep {
+      guard let element = found else { return nil }
+      if let bar = one(element, name), let value = attribute(bar, kAXValueAttribute) as? Double,
+        let hidden = hidden(in: element, by: bar, isDown: name == kAXVerticalScrollBarAttribute), hidden > 0
+      {
+        return (bar, max(0, min(1, value + distance / hidden)))
+      }
+      found = one(element, kAXParentAttribute)
+    }
+    return nil
+  }
+
+  /// How many points of a scrolled page are out of sight: by the page's own size, or else by how much of its track the
+  /// bar's knob leaves free.
+  private func hidden(in area: AXUIElement, by bar: AXUIElement, isDown: Bool) -> Double? {
+    let side = isDown ? 3 : 2
+    guard let shown = frame(of: area)?[side] else { return nil }
+    let pages = (attribute(area, kAXContentsAttribute) as? [AXUIElement] ?? []).compactMap { frame(of: $0)?[side] }
+    if let page = pages.max(), page > shown { return page - shown }
+    let parts = attribute(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    let knob = parts.first { attribute($0, kAXRoleAttribute) as? String == kAXValueIndicatorRole }
+    guard let track = frame(of: bar)?[side], let size = knob.flatMap({ frame(of: $0) })?[side], size > 0 else { return nil }
+    return shown * (track / size - 1)
+  }
+
+  private func one(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let value = attribute(element, name), CFGetTypeID(value as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+    return (value as! AXUIElement)
+  }
+
   private func attribute(_ element: AXUIElement, _ name: String) -> Any? {
     // Each question to a program that hangs waits as long as the first did.
     guard !isSilent else { return nil }
@@ -404,10 +443,12 @@ final class Requests {
     switch asked["type"] as? String {
     case "tree": return tree.read(of: try program())
     case "click": try click(asked)
-    case "scroll": try scroll(asked)
+    case "scroll": try scroll(asked, in: tree)
     case "key": try key(asked)
     case "text": try text(asked)
-    case "press": try act(on: element(asked, in: tree)) { AXUIElementPerformAction($0, kAXPressAction as CFString) }
+    case "press":
+      let action = asked["action"] as? String ?? kAXPressAction
+      try act(on: element(asked, in: tree)) { AXUIElementPerformAction($0, action as CFString) }
     case "set":
       guard let value = asked["value"] as? String else { throw Refusal(reason: "set needs a value that is text") }
       try act(on: element(asked, in: tree)) {
@@ -449,15 +490,16 @@ final class Requests {
     event.postToPid(try program())
   }
 
-  /// The program's front window at a point. An event that does not come from the pointer has to name it.
-  private func window(at point: CGPoint) throws -> Int64? {
+  /// The program's front window at a point, and its place on the screen. A click that does not come from the pointer has
+  /// to name it.
+  private func window(at point: CGPoint) throws -> (number: Int, frame: CGRect)? {
     let pid = try program()
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] ?? []
     for window in windows where window[kCGWindowOwnerPID] as? pid_t == pid {
       if let bounds = window[kCGWindowBounds], let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary),
-        frame.contains(point), let number = window[kCGWindowNumber] as? Int64
+        frame.contains(point), let number = window[kCGWindowNumber] as? Int
       {
-        return number
+        return (number, frame)
       }
     }
     return nil
@@ -467,30 +509,40 @@ final class Requests {
     let at = try point(asked)
     guard let window = try window(at: at) else { throw Refusal(reason: "the program has no window there") }
     let isRight = asked["button"] as? String == "right"
-    let button: CGMouseButton = isRight ? .right : .left
-    let kinds: [CGEventType] = isRight ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+    let down: NSEvent.EventType = isRight ? .rightMouseDown : .leftMouseDown
+    let up: NSEvent.EventType = isRight ? .rightMouseUp : .leftMouseUp
+    // Only an event of AppKit's carries the window's number, without which the program gives the click to no window. Its
+    // point is counted from the window's upper left corner, and upwards from the lower edge of the main display.
+    let inWindow = CGPoint(
+      x: at.x - window.frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - (at.y - window.frame.minY))
     for count in 1...max(1, min(3, asked["count"] as? Int ?? 1)) {
-      for kind in kinds {
-        let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: button)
-        // An event begins with the keys the person holds at that moment, which are not meant for it.
-        event?.flags = []
-        event?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: window)
-        event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: window)
+      for kind in [down, up] {
+        let event = NSEvent.mouseEvent(
+          with: kind, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.number, context: nil, eventNumber: 0, clickCount: count, pressure: kind == down ? 1 : 0
+        )?.cgEvent
+        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.number))
+        event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.number))
         try post(event)
+        usleep(holdFor)
       }
     }
   }
 
-  private func scroll(_ asked: [String: Any]) throws {
+  private func scroll(_ asked: [String: Any], in tree: Tree) throws {
     let at = try point(asked)
-    let down = Int32(clamping: asked["down"] as? Int ?? 0)
-    let right = Int32(clamping: asked["right"] as? Int ?? 0)
-    let event = CGEvent(
-      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0 &- down, wheel2: 0 &- right, wheel3: 0)
-    event?.location = at
-    event?.flags = []
-    try post(event)
+    let pid = try program()
+    let bars = try [("down", kAXVerticalScrollBarAttribute), ("right", kAXHorizontalScrollBarAttribute)].compactMap {
+      (way, name) -> (bar: AXUIElement, value: Double)? in
+      guard let distance = asked[way] as? Double, distance != 0 else { return nil }
+      guard let found = tree.bar(name, of: pid, at: at, by: distance) else {
+        throw Refusal(reason: "nothing there has a scroll bar for \(way); press an element's own action or a key instead")
+      }
+      return found
+    }
+    for (bar, value) in bars {
+      try act(on: bar) { AXUIElementSetAttributeValue($0, kAXValueAttribute as CFString, value as CFNumber) }
+    }
   }
 
   private func key(_ asked: [String: Any]) throws {

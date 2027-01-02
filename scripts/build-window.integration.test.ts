@@ -105,6 +105,7 @@ class Shown {
   private asked = 0;
   /** The last line but for its picture, for the error of a wait that took too long. */
   private last = "nothing";
+  private readonly answers: string[] = [];
 
   constructor(launcher: Bun.Subprocess<"pipe", "pipe", "pipe">) {
     this.lines = linesOf(launcher.stdout);
@@ -122,7 +123,10 @@ class Shown {
   }
 
   private tooLong(what: string): Error {
-    return new Error(`never saw ${what}; the last it said: ${this.last.slice(0, LAST_SEEN_LENGTH)}`);
+    const answers = this.answers.join(", ");
+    return new Error(
+      `never saw ${what}; asked: ${answers}; the last it said: ${this.last.slice(0, LAST_SEEN_LENGTH)}`,
+    );
   }
 
   private async read(what: string, isWanted: (line: Line) => boolean): Promise<Line> {
@@ -144,7 +148,11 @@ class Shown {
     const id = this.asked;
     this.input.write(`${JSON.stringify({ ...request, id })}\n`);
     await this.input.flush();
-    return await this.next(`an answer to ${String(request.type)}`, (line) => line.id === id);
+    const answer = await this.next(`an answer to ${String(request.type)}`, (line) => line.id === id);
+    if (answer.type !== "tree") {
+      this.answers.push(`${String(request.type)} ${answer.type} ${answer.reason ?? ""}`.trimEnd());
+    }
+    return answer;
   }
 
   /**
