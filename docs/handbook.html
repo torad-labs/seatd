@@ -257,6 +257,7 @@ bun run build
 <pre><code>dist/
   seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web
   libseatd_screen.so                       # .dylib on macOS
+  seatd-window                             # macOS only
   seatd.service  seatd-holder.service ...  # Linux; ai.torad.*.plist on macOS
 </code></pre>
 <h2 id="Quickstart-3">2. Install</h2>
@@ -268,6 +269,7 @@ for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe sea
   ln -sf seatd &quot;$HOME/.local/lib/seatd/$bin&quot;
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
+[ ! -f seatd-window ] || install -m 0755 seatd-window ~/.local/lib/seatd/
 for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf &quot;$HOME/.local/lib/seatd/$bin&quot; &quot;$HOME/.local/bin/$bin&quot;
 done
@@ -1292,7 +1294,7 @@ seatd replay shipping.plan shipping.history --objective labels.json
 <li><strong>Linux</strong> uses bubblewrap (<code>bwrap</code>) with an empty <code>tmpfs</code> root and bind-mounted disposable workspace.</li>
 <li><strong>macOS</strong> uses Seatbelt (<code>sandbox-exec</code>) with explicit deny rules for <code>deniedPaths</code> and host credential directories.</li>
 <li>Both backends run a <strong>fail-closed preflight</strong> before launch: if the host cannot enforce file denial, launch fails rather than falling back to an unconfined process.</li>
-<li>Standard host credential directories (<code>.claude</code>, <code>.splice</code>, <code>.ssh</code>, <code>.config</code>, <code>.gnupg</code>, <code>.aws</code>, <code>Library/Keychains</code>) are excluded automatically alongside any caller-supplied <code>deniedPaths</code>.</li>
+<li>Standard host credential directories (<code>.claude</code>, <code>.splice</code>, <code>.ssh</code>, <code>.config</code>, <code>.gnupg</code>, <code>.aws</code>, <code>.seatd-pipes</code>, <code>Library/Keychains</code>) are excluded automatically alongside any caller-supplied <code>deniedPaths</code>.</li>
 <li>When <code>hasBrokerFd: true</code>, the host attaches a pre-connected <code>AF_UNIX</code> socketpair as <code>SEATD_BROKER_FD</code> bound to a single-turn <code>(run, realm, launchKey, epoch)</code> grant. Aborting, revoking, or retiring the turn severs the host end immediately.</li>
 </ul>
 <h2 id="Portability-7">Use a confined transform for a bounded text operation</h2>

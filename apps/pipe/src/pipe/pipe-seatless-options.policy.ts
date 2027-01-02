@@ -28,6 +28,7 @@ interface SeatlessOptions {
 /** These among everything a command line gave. */
 interface TakenOptions extends SeatlessOptions {
   readonly terminal?: unknown;
+  readonly window?: unknown;
   readonly tags: readonly string[];
   readonly extraSettings: readonly string[];
 }
@@ -57,15 +58,15 @@ function isAbsentOrAbsolute(folder: string | undefined): boolean {
  * record of another kind. Its folders are absolute, since its launcher need not run in its starter's.
  */
 function validSeatless(taken: TakenOptions, first: string | undefined): boolean {
-  const { programCwd, journals, hasNoInput, hasChannel, endWith, isStoppedAsGroup, terminal } = taken;
-  const own = new Set<string>([...SEATLESS_OPTIONS, "terminal", "tags", "extraSettings"]);
+  const { programCwd, journals, hasNoInput, hasChannel, endWith, isStoppedAsGroup, terminal, window } = taken;
+  const own = new Set<string>([...SEATLESS_OPTIONS, "terminal", "window", "tags", "extraSettings"]);
   return (
     first === SEATLESS_MODE_FLAG &&
     isAbsentOrAbsolute(programCwd) &&
     isAbsentOrAbsolute(journals) &&
     (endWith === undefined || PID.test(endWith)) &&
     (isStoppedAsGroup === undefined || (endWith === undefined && terminal === undefined)) &&
-    (terminal === undefined || (hasNoInput ?? hasChannel) === undefined) &&
+    ((terminal ?? window) === undefined || (hasNoInput ?? hasChannel) === undefined) &&
     taken.tags.length + taken.extraSettings.length === 0 &&
     Object.entries(taken).every(([name, option]) => option === undefined || own.has(name))
   );

@@ -548,7 +548,13 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   of them may be imported by server code.
 - **The screen engine is Rust.** `packages/screen-engine` wraps rio-vt in a
   C ABI loaded through `bun:ffi`, with a surface of integers and
-  caller-owned byte buffers only. There is no other native code.
+  caller-owned byte buffers only.
+- **The window recorder is Swift.** `apps/pipe/native/seatd-window.swift` is a
+  macOS program of its own, which `seatd-pipe --window` holds as it holds a
+  terminal. macOS gives the screen and the accessibility tree only through its
+  own frameworks, which Bun cannot call, and Swift is checked against them and
+  fetches nothing. It is one file with no dependencies. `bun run build-window`
+  builds it. There is no other native code.
 - **Each rule has exactly one owner.** Biome formats and lints.
   dependency-cruiser holds every import rule. knip finds unused code.
   ast-grep holds the file suffixes and naming rules Biome cannot express.

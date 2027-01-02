@@ -133,7 +133,12 @@ function packedMode(line: string): "drwxr-xr-x" | "-rwxr-xr-x" | "-rw-r--r--" {
   if (line.startsWith("d")) {
     return "drwxr-xr-x";
   }
-  if (line.endsWith("seatd-pipe") || line.endsWith("/seatd") || line.endsWith("/seat")) {
+  if (
+    line.endsWith("seatd-pipe") ||
+    line.endsWith("seatd-window") ||
+    line.endsWith("/seatd") ||
+    line.endsWith("/seat")
+  ) {
     return "-rwxr-xr-x";
   }
   return "-rw-r--r--";
@@ -142,6 +147,7 @@ function packedMode(line: string): "drwxr-xr-x" | "-rwxr-xr-x" | "-rw-r--r--" {
 test("both archives record neutral owners and fixed file modes, not the builder's metadata", async () => {
   const staged = {
     ...BUILD,
+    "out/seatd-window": "recorder\n",
     "out/seatd.service": "service\n",
     "unpacked/.keep": "",
   };
@@ -156,6 +162,7 @@ test("both archives record neutral owners and fixed file modes, not the builder'
       "libseatd_screen.so",
       "LICENSE",
       "seatd-pipe",
+      "seatd-window",
       "THIRD_PARTY_NOTICES.md",
     ]);
     await setUp(["tar", "-xzf", slim, "-C", "unpacked"], { cwd: tree });

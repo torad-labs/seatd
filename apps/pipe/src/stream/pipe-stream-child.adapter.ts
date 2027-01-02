@@ -1,5 +1,5 @@
 import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
-import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
+import type { PipeProcessWindow, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { ChildCapture, type ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
@@ -127,6 +127,7 @@ function subscribersOf(
     readonly command: string;
     readonly cwd: string;
     readonly terminal: PipeTerminal | undefined;
+    readonly window: PipeProcessWindow | undefined;
   },
 ): ChildSubscriber[] {
   const subscribers: ChildSubscriber[] = [];
@@ -170,6 +171,8 @@ function startStreamChild(
     readonly isManaged: boolean;
     /** The terminal this launch has the launcher hold for each of its programs; none for a program on pipes. */
     readonly terminal: PipeTerminal | undefined;
+    /** How the windows of each of its programs are shown; none for a launch that did not ask. */
+    readonly window: PipeProcessWindow | undefined;
     readonly callerInput: (() => AsyncIterable<Uint8Array>) | undefined;
   },
   call: {
@@ -177,12 +180,13 @@ function startStreamChild(
     readonly options: Parameters<PipeRunDeps["start"]>[1];
   },
 ): PipeChild {
-  const { run, actions, callerInput, seatless, terminal } = session;
+  const { run, actions, callerInput, seatless } = session;
+  const shownOn = { terminal: session.terminal, window: session.window };
   const { argv, options } = call;
   const started = startChild(argv, {
     cwd: options.cwd,
     env: environmentOf(options.env, session),
-    terminal,
+    ...shownOn,
     hasInput: seatless?.hasInput !== false,
     hasChannel: seatless?.hasChannel === true,
   });
@@ -197,7 +201,7 @@ function startStreamChild(
       pid: proc.pid,
       command: argv[0] ?? "",
       cwd: options.cwd,
-      terminal,
+      ...shownOn,
     }),
   );
   const guardedInput = createGuardedInput(actions, capture.input(started.input));

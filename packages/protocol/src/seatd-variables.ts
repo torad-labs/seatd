@@ -97,6 +97,8 @@ const SEATD_VARIABLE = {
   agyProcess: { current: "SEATD_AGY_PROCESS", former: [] },
   // The bytes every pipe journal of a user may hold together, in place of a tenth of the disk.
   pipeJournalBytes: { current: "SEATD_PIPE_JOURNAL_BYTES", former: [] },
+  // The recorder that shows a program's windows, in place of the one installed beside the launcher.
+  windowRecorder: { current: "SEATD_WINDOW_RECORDER", former: [] },
   managedLauncher: { current: "SEATD_MANAGED_LAUNCHER", former: [] },
   managedAdapter: { current: "SEATD_MANAGED_ADAPTER", former: [] },
   managedSource: { current: "SEATD_MANAGED_SOURCE", former: [] },

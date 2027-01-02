@@ -5,13 +5,14 @@ import {
   type SeatlessOptions,
   validSeatless,
 } from "./pipe-seatless-options.policy.ts";
+import { takeWindowOption, type WindowOptions } from "./pipe-window-options.policy.ts";
 
 /**
  * The launcher's options end at the command or `--`; the command's arguments pass through verbatim.
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty] [--tty-size COLSxROWS] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program] [--scoped]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--] COMMAND [ARGUMENT ...] | seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty] [--tty-size COLSxROWS] [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check --status [--json] [--root DIR]";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program] [--scoped]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--] COMMAND [ARGUMENT ...] | seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check --status [--json] [--root DIR]";
 
 /** The terminal a launch has the launcher hold for its program, in character cells. */
 interface PipeTerminal {
@@ -26,7 +27,7 @@ const DEFAULT_TERMINAL: PipeTerminal = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS 
 /** Up to 999 cells each way, which no screen reaches and every terminal can be made. */
 const TERMINAL_SIZE = /^(?<cols>[1-9]\d{0,2})x(?<rows>[1-9]\d{0,2})$/u;
 
-interface LauncherOptions extends SeatlessOptions {
+interface LauncherOptions extends SeatlessOptions, WindowOptions {
   name: string | undefined;
   program: string | undefined;
   group: string | undefined;
@@ -191,7 +192,10 @@ function takeOption(
   taken: LauncherOptions,
   { word, value }: { readonly word: string; readonly value: string | undefined },
 ): "command" | "usage" | 1 | typeof OPTION_AND_VALUE {
-  const own = takeClassificationOption(taken, { word, value }) ?? takeTtyOption(taken, { word, value });
+  const own =
+    takeClassificationOption(taken, { word, value }) ??
+    takeTtyOption(taken, { word, value }) ??
+    takeWindowOption(taken, { word, value });
   if (own !== undefined) {
     return own;
   }
@@ -211,6 +215,9 @@ function takeOption(
 }
 
 function validCombination(taken: LauncherOptions, first: string | undefined): boolean {
+  if (taken.window !== undefined && taken.terminal !== undefined) {
+    return false;
+  }
   if (hasSeatlessOption(taken)) {
     return validSeatless(taken, first);
   }

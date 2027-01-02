@@ -15,6 +15,7 @@
     "test-timings": "bun scripts/test-timings-refresh.ts",
     "build": "bun scripts/build.ts",
     "build-native": "bun scripts/build-native.ts",
+    "build-window": "bun scripts/build-window.ts",
     "parity": "bun scripts/parity.ts",
     "bench-screen": "bun scripts/bench-screen.ts",
     "bench-fleet": "bun scripts/bench-fleet.ts",

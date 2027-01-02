@@ -1,13 +1,16 @@
+import type { PipeProcessWindow } from "@seatd/protocol/pipe-stream.types";
 import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import {
   closeInheritedChannel,
   INHERITED_CHANNEL,
 } from "../adapters/host-files/inherited-channel.adapter.ts";
+import { bundleCommand } from "./pipe-app-bundle.adapter.ts";
 import type { CapturedProcess } from "./pipe-child-capture.adapter.ts";
 import type { PipeTerminal } from "./pipe-options.policy.ts";
 import { sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
+import { checkWindows, startRecorder, together } from "./pipe-window.adapter.ts";
 
 /*
  * The one place the launcher starts its program, and what the program is given to read and write. By default that is
@@ -20,6 +23,10 @@ import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
  * program's stdout, and its stderr ends at once, empty. What is written to the program goes in as typed keys. The
  * bytes are the terminal's own: the launcher reads no screen and answers no query. An adapter that wants a screen
  * makes one from them.
+ *
+ * A launch that asks for the program's windows gets a recorder the launcher holds (`pipe-window.adapter.ts`). The
+ * recorder's lines are then the program's stdout, and what is written to the program goes to the recorder. What the
+ * program itself writes to either descriptor is its stderr.
  */
 
 /** What runs a file the system would not start as it is: the system's shell, as a shell starts such a file. */
@@ -37,6 +44,8 @@ interface ChildStart {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The terminal the launcher holds for the program; none for a program on the launcher's pipes. */
   readonly terminal: PipeTerminal | undefined;
+  /** How the program's windows are shown; none for a program whose output is what it writes. */
+  readonly window?: PipeProcessWindow | undefined;
   /** Whether the program reads from the launcher. One that does not has no input, as from `/dev/null`. */
   readonly hasInput?: boolean;
   /** Whether the program gets the channel the launcher was started with, as the same descriptor. */
@@ -110,6 +119,9 @@ function terminalOutput(hangUp: () => void): TerminalOutput {
   };
 }
 
+/** How long a program that is ending may take to be seen to. */
+const ENDING_MS = 250;
+
 function hasEnded(child: Bun.Subprocess): boolean {
   return child.exitCode !== null || child.signalCode !== null;
 }
@@ -143,6 +155,23 @@ function terminalInput(child: Bun.Subprocess, terminal: Bun.Terminal): RelaySink
   };
 }
 
+/** A program whose two streams are not the ones it was started with. */
+function capturedOf(
+  child: Bun.Subprocess,
+  streams: Pick<CapturedProcess, "stdout" | "stderr">,
+): CapturedProcess {
+  return {
+    pid: child.pid,
+    ...streams,
+    get exitCode(): number | null {
+      return child.exitCode;
+    },
+    get signalCode(): number | NodeJS.Signals | null {
+      return child.signalCode;
+    },
+  };
+}
+
 function onTerminal(argv: readonly string[], start: ChildStart, size: PipeTerminal): StartedChild {
   let held: Bun.Terminal | undefined;
   const output = terminalOutput((): void => {
@@ -169,23 +198,59 @@ function onTerminal(argv: readonly string[], start: ChildStart, size: PipeTermin
     throw new Error(`${argv[0] ?? ""} was started with no terminal, and was ended`);
   }
   held = terminal;
-  const captured: CapturedProcess = {
-    pid: child.pid,
-    stdout: output.stream,
-    stderr: new ReadableStream<Uint8Array>({
-      start: (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.close(),
-    }),
-    get exitCode(): number | null {
-      return child.exitCode;
-    },
-    get signalCode(): number | NodeJS.Signals | null {
-      return child.signalCode;
-    },
-  };
+  const nothing = new ReadableStream<Uint8Array>({
+    start: (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.close(),
+  });
+  const captured = capturedOf(child, { stdout: output.stream, stderr: nothing });
   return { child, captured, input: terminalInput(child, terminal) };
 }
 
+/** What is written goes to the recorder, whose end is not the program's: a caller is told that, and not that it ended. */
+function recorderInput(child: Bun.Subprocess, recorder: Bun.Subprocess<"pipe", "pipe", "pipe">): RelaySink {
+  const { write, end } = sinkOf(recorder);
+  return {
+    write: async (bytes: Uint8Array): Promise<void> => {
+      try {
+        await write(bytes);
+      } catch (error: unknown) {
+        // The recorder ends with the program, and may be seen to first.
+        await Promise.race([child.exited, Bun.sleep(ENDING_MS)]);
+        if (hasEnded(child)) {
+          throw error;
+        }
+        throw new Error("seatd-window, which shows the program's windows, has ended", { cause: error });
+      }
+    },
+    end,
+  };
+}
+
+/** The program itself is the launcher's child, as on pipes, so its exit and its stops are what they are there. */
+function inWindows(argv: readonly string[], start: ChildStart, window: PipeProcessWindow): StartedChild {
+  checkWindows(window);
+  const child = Bun.spawn([...argv], {
+    cwd: start.cwd,
+    env: { ...start.env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    const recorder = startRecorder(child.pid, window);
+    const stderr = together([child.stdout, child.stderr, recorder.stderr]);
+    return {
+      child,
+      captured: capturedOf(child, { stdout: recorder.stdout, stderr }),
+      input: recorderInput(child, recorder),
+    };
+  } catch (error: unknown) {
+    child.kill("SIGKILL");
+    throw error;
+  }
+}
+
 function started(argv: readonly string[], start: ChildStart): StartedChild {
+  if (start.window !== undefined) {
+    return inWindows(argv, start, start.window);
+  }
   if (start.terminal === undefined) {
     return onPipes(argv, start);
   }
@@ -215,7 +280,7 @@ function startedByEither(argv: readonly string[], start: ChildStart): StartedChi
 
 /** Starts the program. Its channel is then its own: who is at the other end hears of its end, not the launcher's. */
 function startChild(argv: readonly string[], start: ChildStart): StartedChild {
-  const child = startedByEither(argv, start);
+  const child = startedByEither(bundleCommand(argv), start);
   if (start.hasChannel === true) {
     closeInheritedChannel();
   }

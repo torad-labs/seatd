@@ -63,6 +63,8 @@ proven separately; and live messaging and the watchdog are verified under load.
   Playwright is a Bun-run browser test tool. `CONTRIBUTING.md` and `.dependency-cruiser.mjs` list these boundaries and the
   confined I/O exceptions.
 - **The screen engine is Rust.** `packages/screen-engine` wraps rio-vt in a C ABI, loaded through `bun:ffi`. No Zig.
+- **The window recorder is Swift.** `apps/pipe/native/seatd-window.swift` is a macOS program of its own, with no
+  dependencies, that `seatd-pipe --window` holds as it holds a terminal. There is no other native code.
 - Biome formats and lints. dependency-cruiser holds every import rule. knip finds unused code. ast-grep holds the file
   suffixes and naming rules Biome cannot express. Their configs are described in `CONTRIBUTING.md`.
 - No rule is switched off in a file to get past it. A rule that seems to forbid what the design needs means the design

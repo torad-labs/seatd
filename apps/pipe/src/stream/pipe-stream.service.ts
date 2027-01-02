@@ -2,7 +2,11 @@ import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
-import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
+import type {
+  PipeCatalogFrameBody,
+  PipeProcessWindow,
+  PipeStreamV2Body,
+} from "@seatd/protocol/pipe-stream.types";
 import { factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-facts";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { writePrivateJsonAtomic, writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
@@ -41,6 +45,8 @@ interface ChildOptions {
   readonly isScoped?: boolean;
   /** The terminal the launcher holds for each program of this launch, when it asked for one (`--tty`). */
   readonly terminal?: PipeTerminal | undefined;
+  /** How the windows of each program of this launch are shown, when it asked for them (`--window`). */
+  readonly window?: PipeProcessWindow | undefined;
   /** Set for a program its starter runs for itself. It has a journal, and no socket anybody could reach it through. */
   readonly seatless?: SeatlessStart | undefined;
   callerInput?(): AsyncIterable<Uint8Array>;
@@ -213,6 +219,7 @@ function streamChildren(
     isDriven: options.isDriven === true || options.hasTranslator === true,
     isManaged: options.isManaged === true,
     terminal: options.terminal,
+    window: options.window,
     seatless: options.seatless,
   };
   return {

@@ -1972,8 +1972,8 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty] [--tty-size COLSxROWS] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
-seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty] [--tty-size COLSxROWS] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
+seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 seatd-pipe --sources-v2
 seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
@@ -2001,6 +2001,9 @@ Selecting an [adapter or translator](pipe-drivers.md) explicitly starts a standa
 | `--root PATH` | discovered | Daemon root. |
 | `--tty` | off | Run the program on a terminal the launcher holds, 80 columns by 24 rows, and not on pipes. See [a program that needs a terminal](#a-program-that-needs-a-terminal). |
 | `--tty-size COLSxROWS` | `80x24` | The same, on a terminal of this size: each from 1 to 999. |
+| `--window` | off | Give the program's windows as the output, in pictures, and not what it writes. macOS only. See [a program with windows](#a-program-with-windows). |
+| `--accessibility` | off | The same, and take requests to read what is in the windows and to act in them. |
+| `--fps N` | `5` | The same, with at most this many pictures in a second, from 1 to 60. |
 | `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
 | `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
 | `--stream-v2 NEW_DIR` | automatic directory | Choose a new absolute directory instead. Mutually exclusive with `--events`. Keep journals, action payloads and owner tokens private. |
@@ -2075,6 +2078,60 @@ seatd-pipe --tty-size 112x35 --stream-v2 /run/user/1000/agent -- agy
 - **Journal.** The program's `process` frames carry `terminal` with its `cols` and `rows`. A reader older than
   this field refuses those frames.
 
+### A program with windows
+
+A program with windows shows nothing on pipes or on a terminal. With `--window` the launcher holds a recorder beside the
+program, as `--tty` holds a terminal. The program is started, stopped and ended as on pipes, and the launch is the same
+in every other way: the same journal, stream, adapters, translators and actions. An adapter decides what the pictures
+mean.
+
+```sh
+seatd-pipe --window -- /System/Applications/Calculator.app
+seatd-pipe --window --accessibility --fps 2 -- ./start-my-app.sh
+```
+
+An application is named by its folder, or by the program in it. Either way it is the launcher's own child. A program that
+starts another to draw its windows, as a script does, is shown by that one's.
+
+- **Output.** The launcher's standard output is the recorder's, one JSON object on a line, recorded as `stdout`. What the
+  program writes to its output or its errors comes out as the launcher's errors, and is recorded as `stderr`.
+- **Pictures.** `{"type":"picture","at":…,"width":…,"height":…,"jpeg":"…"}` is the display that shows most of the
+  program when its first window appears, with the program's windows alone on it, in base64. One comes when something in
+  them changed, never more often than `--fps`; a reader that falls behind gets the newest. `at` is when it was taken, in
+  milliseconds since 1970. A point in the picture is a point in the requests below.
+- **Requests.** With `--accessibility`, what the caller writes is one JSON object on a line. Each is answered in
+  turn, with the request's `id` if it had one. `{"type":"done"}` says that macOS or the program took it; what came of it
+  is in a later picture or tree. `{"type":"refused","reason":"…"}` says that nothing was done, as while the program
+  shows no window. `{"type":"unknown","reason":"…"}` says that the program did not answer within two seconds, as one
+  that opens a question does not: it may have been done, so look before you ask again. Requests go to the program
+  alone: your pointer stays where it is.
+
+| Request | Fields | Does |
+|---|---|---|
+| `tree` | | Answers `{"type":"tree","tree":N,"windows":[…]}`: what the program tells a screen reader, each element with its number `element`, `role`, `title`, `description`, `value`, `isEnabled`, `frame` (`[x, y, width, height]`), `actions` and `children`. `isCut` is true when it is not whole: more than 5000 elements, more than 200 deep, or the program stopped answering. |
+| `press` | `tree`, `element` | Presses a button, a box or a link of the last tree. |
+| `set` | `tree`, `element`, `value` | Puts text in an element of the last tree. |
+| `click` | `x`, `y`, `button`, `count` | Clicks: `left` or `right`, once to three times. |
+| `scroll` | `x`, `y`, `down`, `right` | Scrolls by that many points. |
+| `key` | `key`, `modifiers` | Presses one key, by its name on a US keyboard, with any of `command`, `shift`, `option` and `control`. |
+| `text` | `text` | Types text, in any script. |
+
+- **Permission.** macOS lets a program record the screen only once you allowed it, and act in other programs only once
+  you allowed that too, in System Settings, Privacy & Security, under *Screen & System Audio Recording* and
+  *Accessibility*. What you allow is the application the launch came from, such as your terminal. Without it the program
+  is not started, and the message names what is missing. A launch never requests it; `seatd-window --allow
+  [--accessibility]` has macOS ask you. Newer versions of macOS may by themselves ask you to confirm it again from time
+  to time.
+- **Input and its end.** The program's own input is empty, as from `/dev/null`. The end of the caller's input ends the
+  requests and nothing else.
+- **The recorder's end.** The recorder ends with the program. If it ends before, the launcher's errors say why, the
+  program runs on unseen, and requests written afterwards are recorded as not taken.
+- **Recorder.** `seatd-window` is installed beside `seatd-pipe`. `SEATD_WINDOW_RECORDER` names another.
+- **Journal.** The program's `process` frames carry `window` with its `fps` and `hasAccessibility`. A reader older than
+  this field refuses those frames. Pictures are large, and count against [the journal's budget](pipe-stream.md) as any
+  output does.
+- **Linux.** There is no recorder for Linux yet, so the launch says so and starts nothing.
+
 ### A program its starter runs for itself
 
 With `--no-seat` as its first word, the launcher is the pipe and nothing else. It asks no daemon, registers no seat and
@@ -2090,7 +2147,7 @@ steps and training reviews.
 | `--no-input` | off | The program's input is empty, as from `/dev/null`. Without it the program reads what the starter writes to the launcher. |
 | `--channel` | off | Hands descriptor 3 of the launcher to the program as its own descriptor 3. The launcher closes its copy once the program runs, so the far end hears the program close it. |
 | `--end-with PID` | off | `PID` is the starter. Everything in the launcher's process group ends when the program ends, when the launcher is told to stop, or when the starter is gone. The launcher must lead its own group (start it detached); otherwise it exits 2 and starts nothing. |
-| `--group-stops` | off | The starter stops the launcher's whole process group, so a stop has reached the program already and the launcher does not pass it on. |
+| `--group-stops` | off | The starter stops the launcher's whole process group, so a stop has reached the program already and the launcher does not pass it on. Once the program has ended, one stop more is taken to be the one that ended it, and the next ends the launcher. |
 
 Without `--end-with`, what the program leaves running is heard until it closes the output, as on a shell's pipe.
 `--tty` takes none of `--no-input`, `--channel` and `--group-stops`, and `--end-with` excludes `--group-stops`. The

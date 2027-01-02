@@ -58,6 +58,15 @@ const bodies: readonly PipeStreamV2Body[] = [
     terminal: { cols: TERMINAL_COLS, rows: TERMINAL_ROWS },
     use: { memoryBytes: MEMORY_BYTES, cpuUserUsec: CPU_USER, cpuSystemUsec: CPU_SYS },
   },
+  {
+    kind: "process",
+    event: "started",
+    pid: PID,
+    parentPid: PARENT_PID,
+    command: "/Applications/Example.app",
+    coverage: "partial",
+    window: { fps: 5, hasAccessibility: true },
+  },
   { kind: "output", descriptor: "stdout", text: "hello\r\n" },
   { kind: "output", descriptor: "stderr", base64: "AP8K", partial: true },
   {
@@ -235,6 +244,14 @@ const BAD_TERMINALS: readonly (object | string)[] = [
   "80x24",
 ];
 
+const BAD_WINDOWS: readonly (object | string)[] = [
+  { fps: 0, hasAccessibility: true },
+  { fps: 5 },
+  { fps: 5, hasAccessibility: "yes" },
+  { fps: 5, hasAccessibility: true, title: "x" },
+  "5",
+];
+
 const malformedCases: readonly (readonly [string, Uint8Array])[] = [
   ["v1 frame", rawLine({ ...validOutputFixture, v: 1 })],
   ["unknown kind", rawLine({ ...validOutputFixture, kind: "bogus" })],
@@ -252,6 +269,10 @@ const malformedCases: readonly (readonly [string, Uint8Array])[] = [
   ...BAD_TERMINALS.map((terminal): readonly [string, Uint8Array] => [
     `process on a terminal that is ${JSON.stringify(terminal)}`,
     processLine({ event: "started", terminal }),
+  ]),
+  ...BAD_WINDOWS.map((window): readonly [string, Uint8Array] => [
+    `process in a window that is ${JSON.stringify(window)}`,
+    processLine({ event: "started", window }),
   ]),
 ];
 
