@@ -82,7 +82,7 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
     env: Bun.env,
     children: processAgyChildren,
     log,
-    retryPasswordStore: async () => false,
+    retryPasswordStore: connection.state.retryPasswordStore,
   });
   if (connection.isStopped) {
     return;

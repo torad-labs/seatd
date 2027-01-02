@@ -2,13 +2,15 @@ import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
-import { nativeAdapterOf, replacementArgvOf, usesAgyMode } from "./pipe-model-launch.policy.ts";
+import { nativeAdapterOf, replacementArgvOf } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
   abortIfSignalled,
+  agyAuthStampOf,
   beginReplacing,
   inSwap,
   isFreshSessionFor,
+  newCancelScope,
   nextLaunchOf,
   releaseStoppedScope,
   tellDaemon,
@@ -29,10 +31,8 @@ import type { ChildExit, PipeChild } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 
 /*
- * Child lifecycle mechanics for `pipe-model-switch.service.ts`: stops the outgoing program, preserves
- * stop signals arriving mid-swap (aborting replacement and rollback cleanly), attempts rollback to the
- * previous program on replacement failure or once the replacement does not take the switch, kills any
- * partially-started child on post-spawn error, and ensures `isSwitching` and `spawningChild` always reset cleanly.
+ * Child lifecycle mechanics for `pipe-model-switch.service.ts`: stops the outgoing program, preserves stop signals
+ * mid-swap, rolls back on replacement failure or refusal, kills partially-started children, and resets switch state.
  */
 
 /** How the launcher ends when neither a switch's replacement nor the program before it can go on. */
@@ -47,18 +47,6 @@ interface StartSuccess {
 interface StartFailure {
   readonly reason: string;
   readonly exit: ChildExit | undefined;
-}
-
-/** The scope that cancels a program started as `argv`: a random one for an `agy` translator, none for any other. */
-function newCancelScope(
-  state: Pick<SwitchState, "deps" | "wrapper">,
-  argv: readonly string[],
-  switches: readonly PipeModelSwitch[],
-): string | undefined {
-  if (usesAgyMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches })) {
-    return crypto.randomUUID();
-  }
-  return undefined;
 }
 
 async function tryStartChild(
@@ -136,6 +124,10 @@ async function commitChild(
   state.childId = crypto.randomUUID();
   state.activeSwitch = committed.targetSwitch;
   state.cancelScope = cancelScope;
+  state.agyAuthStamp = agyAuthStampOf(
+    state,
+    committed.targetSwitch !== undefined && cancelScope !== undefined,
+  );
   state.registration.pid = child.pid;
   state.registration.hasReplaced = true;
   state.isSwitching = false;
@@ -306,4 +298,4 @@ async function executeModelSwap(state: SwitchState, request: SwapRequest): Promi
   });
 }
 
-export { executeModelSwap, newCancelScope };
+export { executeModelSwap };

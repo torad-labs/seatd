@@ -113,7 +113,7 @@ async function applyDecision(
     await host.putWaiting();
     return;
   }
-  await runSwapDecision(host, options, decision, line);
+  await runSwapDecision(host, options, { decision, held, line });
 }
 
 /** Handles one completed buffered control, sniffed JSON, or oversized-flush segment from the relay. */

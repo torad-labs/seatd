@@ -28,9 +28,15 @@ import {
   settleHeldUnwritten,
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
+import { decideAgyAuthRefresh } from "./pipe-model-switch-auth.service.ts";
 import { type ClearEnding, type ClearHooks, decideTypedClear } from "./pipe-model-switch-clear.service.ts";
-import { endFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
-import { executeModelSwap, newCancelScope } from "./pipe-model-switch-swap.service.ts";
+import {
+  agyAuthStampOf,
+  endFailedSwap,
+  newCancelScope,
+  whileNotSwitching,
+} from "./pipe-model-switch-span.service.ts";
+import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type {
   ChildStartedOptions,
   SwitchOpenTurn,
@@ -179,7 +185,15 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     },
     afterAcceptance: () => state.openTurn?.onAccepted,
     onUserLine: (text: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
-    decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
+    decideUserLine: (line: string): ControlDecision => {
+      const clear = decideTypedClear(state, line, clearHooksOf(state));
+      if (clear !== "pass") {
+        return clear;
+      }
+      return decideAgyAuthRefresh(state, line, {
+        watch: (child: PipeChild): void => watchChild(state, child),
+      });
+    },
     onHeldUnwritten: (line: string, isTerminal: boolean): void =>
       settleHeldUnwritten(state, line, isTerminal),
     onWriteFailed: (): boolean => goBackOnWriteFailure(state),
@@ -231,6 +245,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
       input.settings ??
       createAcceptedSettings(launchSettings(initial.plainArgs), { onAccepted: input.openTurn?.onAccepted }),
     cancelScope,
+    agyAuthStamp: agyAuthStampOf({ deps }, initialSwitch !== undefined && cancelScope !== undefined),
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
     modes: input.modes ?? createModeWatch(launchModes(initial.plainArgs, input.extraSuffix ?? [])),

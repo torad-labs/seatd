@@ -4,7 +4,7 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-exit-report.service.ts";
-import { withLauncherFlags } from "./pipe-model-launch.policy.ts";
+import { usesAgyMode, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 import { isMoveLine } from "./pipe-model-switch.policy.ts";
 import type { ChildStart, SwapRequest, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
@@ -69,7 +69,7 @@ async function beginReplacing(state: SwitchState, cause: SwapRequest["cause"]): 
   await abortIfSignalled(state);
   await tellDaemon(state, {
     kind: "replacing",
-    ...(cause === "modelChange" && { keepsConversation: true }),
+    ...(cause !== "clear" && { keepsConversation: true }),
   });
 }
 
@@ -176,12 +176,34 @@ function endFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding
   });
 }
 
+/** Captures the current AGY auth stamp when the seat is running an AGY translator; undefined otherwise. */
+function agyAuthStampOf(state: Pick<SwitchState, "deps">, isAgyTranslator: boolean): string | undefined {
+  if (!isAgyTranslator) {
+    return undefined;
+  }
+  return state.deps.readAgyAuthStamp?.();
+}
+
+/** The scope that cancels a program started as `argv`: a random one for an `agy` translator, none for any other. */
+function newCancelScope(
+  state: Pick<SwitchState, "deps" | "wrapper">,
+  argv: readonly string[],
+  switches: readonly PipeModelSwitch[],
+): string | undefined {
+  if (usesAgyMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches })) {
+    return crypto.randomUUID();
+  }
+  return undefined;
+}
+
 export {
   abortIfSignalled,
+  agyAuthStampOf,
   beginReplacing,
   endFailedSwap,
   inSwap,
   isFreshSessionFor,
+  newCancelScope,
   nextLaunchOf,
   releaseStoppedScope,
   tellDaemon,

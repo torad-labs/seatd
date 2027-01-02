@@ -17,6 +17,11 @@ const SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
 
 /** What `agy` reads to know its tools and skills, under the home folder. */
 const OWN_READS: readonly string[] = [`.gemini/${CATALOG_DIR}`, ".gemini/config/skills", ".agents/skills"];
+/** Non-secret files under HOME whose mtimes change when `agy` signs into a different account. */
+const AGY_AUTH_MARKERS: readonly string[] = [
+  ".gemini/antigravity-unified-session",
+  ".gemini/antigravity-cli/cache/onboarding.json",
+];
 
 /** Where `agy` keeps the conversation's own files, its plan among them, under the home folder. */
 function conversationFilesOf(id: string): string {
@@ -88,6 +93,7 @@ function serverDirOf(server: string): string | undefined {
 
 export type { AgyRuleName };
 export {
+  AGY_AUTH_MARKERS,
   AGY_PLUGINS,
   AGY_PROFILE,
   agyRootOf,

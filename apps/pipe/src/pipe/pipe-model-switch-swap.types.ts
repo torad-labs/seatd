@@ -143,6 +143,7 @@ interface SwitchState {
   readonly settings: AcceptedSettings;
   childId: string;
   cancelScope: string | undefined;
+  agyAuthStamp: string | undefined;
   sessionId: string | undefined;
   /** The seat's one permission-mode watch (`pipe-mode-watch.service.ts`), which the start gate reads too. */
   readonly modes: ModeWatch;
@@ -173,8 +174,8 @@ interface SwapRequest {
   readonly model: string;
   readonly nextSwitch: PipeModelSwitch | undefined;
   readonly line: string;
-  /** Why the program is replaced: a model change, or a clear that begins a new conversation on the same model. */
-  readonly cause: Exclude<ReplacedBy, "restart">;
+  /** Why the program is replaced: a model change, a clear, or an in-place restart (e.g. AGY account switch). */
+  readonly cause: ReplacedBy;
   /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
   readonly freshSessionId?: string | undefined;
   readonly openingLines?: OpeningLines | undefined;

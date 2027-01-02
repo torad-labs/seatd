@@ -147,6 +147,7 @@ interface SessionOptions {
   readonly timer?: PipeTimer;
   /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
   readonly launcher?: LauncherIdentity;
+  readAgyAuthStamp?(): string | undefined;
   onSignal?(forward: (signal: string) => void): void;
 }
 
@@ -177,12 +178,15 @@ function launchedWith(deps: PipeRunDeps, options: SessionOptions = {}): PipeRunD
       },
     };
   }
-  const { sleep, launcher, onSignal, timer } = options;
+  const { sleep, launcher, onSignal, timer, readAgyAuthStamp } = options;
   if (timer !== undefined) {
     launched = { ...launched, timer };
   }
   if (launcher !== undefined) {
     launched = { ...launched, launcher };
+  }
+  if (readAgyAuthStamp !== undefined) {
+    launched = { ...launched, readAgyAuthStamp };
   }
   if (onSignal !== undefined) {
     launched = {

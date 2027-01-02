@@ -79,6 +79,7 @@ export type ModelSwitchDeps = Pick<
   | "releaseScope"
   | "sessionIdOfPid"
   | "realPlaceOf"
+  | "readAgyAuthStamp"
 >;
 
 /** What the lines between a program and the caller that drives it were read as, for every program of a launch. */
@@ -196,6 +197,8 @@ export interface PipeRunDeps {
   ): Promise<boolean>;
   /** A path's real place, links followed; undefined when it cannot be known. */
   realPlaceOf(path: string): string | undefined;
+  /** Non-secret metadata stamp of AGY's sign-in markers on disk, used to refresh idle AGY tabs on account switch. */
+  readAgyAuthStamp?(): string | undefined;
   /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
   releaseScope?(scope: string, env: Record<string, string>): Promise<void>;
   sleep(ms: number): Promise<void>;
