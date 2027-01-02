@@ -168,9 +168,11 @@ test("resume preserves the original wire address through translator and response
   // AGY names the chat. Desktop is told by that name from then on, and a message it addressed before still counts.
   endpoint.tell({ kind: "nativeIdentity", id: native, conversation: native, model: "one" });
   endpoint.tell({ kind: "terminal", id, status: "success", result: { content: "visible" } });
-  expect(received(frames).slice(-2)).toMatchObject([
+  const shown = received(frames);
+  expect(shown.slice(shown.findLastIndex((v) => v.subtype === "init"))).toMatchObject([
     { subtype: "init", [wireNames.sessionId]: native },
     { type: "result", [wireNames.sessionId]: native },
+    { type: "command_lifecycle", state: "completed", [wireNames.sessionId]: native },
   ]);
   expect(endpoint.read(encodeDesktop({ ...original, session }))).toMatchObject({ kind: "submit", id });
 });
@@ -197,6 +199,7 @@ test("an answer is one message: its words as they come, then the whole with the 
     "message_delta",
     "message_stop",
     "result",
+    "command_lifecycle",
   ]);
   const whole = recordField(
     shown.find((v) => v.type === "assistant"),

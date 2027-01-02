@@ -39,7 +39,6 @@ interface UserInput {
   readonly origin?: JsonRecord;
 }
 type Call = { readonly type: "control_request"; readonly id: string } & Variant<typeof outgoing>;
-type Callback = { readonly id: string } & Variant<typeof incoming>;
 type DesktopInput =
   | UserInput
   | Call
@@ -177,5 +176,5 @@ function appendNested(variants: string[], blocks: readonly unknown[]): void {
   }
 }
 
-export type { Call, Callback, DesktopInput, UserInput };
+export type { Call, DesktopInput, UserInput };
 export { controlRequest, encodeDesktop, known, readDesktopOutput };

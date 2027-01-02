@@ -156,11 +156,6 @@ async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promi
   return boundCommandOf(await runHook(witness, call));
 }
 
-/** The same, asked of the session whose connection listens on the witness. */
-async function commandAllowedBySession(witness: LaunchWitness, call: JsonRecord): Promise<string> {
-  return boundCommandOf(await answerOfHook(witness, JSON.stringify(call)));
-}
-
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
 async function launchCall(
   scene: Scene,
@@ -278,7 +273,6 @@ export {
   announcedCommand,
   CONVERSATION,
   COUNTING,
-  commandAllowedBySession,
   commandCall,
   heard,
   inScene,

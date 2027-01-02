@@ -37,7 +37,7 @@ function namedForm(arg: string, earlier: readonly ProductForm[]): ProductForm | 
 export const PRODUCT_FILES: readonly string[] = ["apps/pipe/src/drivers/agy/agy-product.integration.test.ts"];
 
 /** How many scenarios those files hold. A scenario added or removed changes this number with it. */
-export const PRODUCT_SCENARIOS = 5;
+export const PRODUCT_SCENARIOS = 7;
 
 /** Where a scenario reads the launcher under test from (`_acp-product-build.adapter.ts`). */
 export const PIPE_UNDER_TEST: string = SEATD_VARIABLE.pipeUnderTest.current;

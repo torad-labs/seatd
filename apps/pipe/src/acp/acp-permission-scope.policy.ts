@@ -23,8 +23,7 @@ import { namesListOf } from "./acp-refusal-names.policy.ts";
  * call when not even its tool can be read. Each is reported (`leftOut`), so the person is told of it by name.
  *
  * A write that is no object, or that has a kind other than the four, is refused, naming kinds and keys, never a rule or
- * a folder (`acp-refusal-names.policy.ts`): such a kind may forbid what the rules beside it allow. How a scope decides a
- * call is `acp-permission-rules.policy.ts`.
+ * a folder (`acp-refusal-names.policy.ts`): such a kind may forbid what the rules beside it allow.
  */
 
 const PERMISSIONS = "permissions";

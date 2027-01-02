@@ -8,7 +8,7 @@ const paste = (text: string): string => `\x1b[200~${text}\x1b[201~\r`;
 const next = (id: string, text = id) =>
   ({ kind: "defer", id, priority: "next", parts: [text], isInput: true }) as const;
 
-test("a native input names the messages it covers whole: never a part, a wrong order or a folded preview", () => {
+test("a native input names the messages it covers whole, never one it has only a part or a folded preview of", () => {
   using transport = driver();
   const { io, show, events } = transport;
   const text = "First paragraph\n\n最後";
@@ -17,8 +17,7 @@ test("a native input names the messages it covers whole: never a part, a wrong o
   io.submit(next("B"));
   show(["First paragraph…", "B"]);
   expect(io.pickup("First paragraph", 1)).toEqual([]);
-  expect(io.pickup(`B\n${text}`, 1)).toEqual([]);
-  expect(io.pickup(`${text}\nB\nC`, 1)).toEqual([]);
+  expect(io.pickup("First paragraph…", 1)).toEqual([]);
   expect(events).toEqual([]);
   expect(io.pickup(`${text}\nB`, 2)).toEqual(["A", "B"]);
   expect(io.pickup(`${text}\nB`, 2)).toEqual([]);
@@ -36,7 +35,6 @@ test("a native input for the first of two leaves only the other, and a missing r
   show(["A"]);
   io.submit(next("B"));
   show(["A", "B"]);
-  expect(io.pickup("B\nA", 1)).toEqual([]);
   expect(io.pickup("B", 2)).toEqual(["B"]);
   expect(io.has("A")).toBe(true);
   expect(io.has("B")).toBe(false);

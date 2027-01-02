@@ -539,7 +539,6 @@ no-entrance	apps/pipe/src/acp/acp-origin-proof.adapter.integration.test.ts	1
 no-entrance	apps/pipe/src/acp/acp-owned-group.integration.test.ts	1
 no-entrance	apps/pipe/src/acp/acp-parent-watch.adapter.test.ts	4
 no-entrance	apps/pipe/src/acp/acp-peer-record.policy.test.ts	1
-no-entrance	apps/pipe/src/acp/acp-permission-call.policy.test.ts	1
 no-entrance	apps/pipe/src/acp/acp-permission-scope.policy.test.ts	4
 no-entrance	apps/pipe/src/acp/acp-pinned-servers.policy.test.ts	2
 no-entrance	apps/pipe/src/acp/acp-prompt-blocks.policy.test.ts	5

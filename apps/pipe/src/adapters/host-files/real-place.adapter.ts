@@ -2,8 +2,7 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import { codeOf } from "@seatd/protocol/thrown-error";
 
 /*
- * The real place an absolute path names, for deciding a permission rule or a folder grant by where a call lands
- * (`acp-permission-rules.policy.ts`): symbolic links followed through the longest part of the path that exists, and
+ * The real place an absolute path names, for deciding a folder grant by where a path lands: symbolic links followed through the longest part of the path that exists, and
  * the part that does not yet exist kept as written. A path whose real place cannot be known is undefined, never a
  * guess: a link that points nowhere, a part that cannot be read, or a missing part that `..` would climb out of.
  */

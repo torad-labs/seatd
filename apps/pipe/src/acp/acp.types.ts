@@ -183,11 +183,9 @@ export type { McpRegistration } from "./acp-delivery.types.ts";
 export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 export type {
-  CallApproval,
   SdkBridgeHandle,
   SdkBridgeOptions,
   SdkMcpManifest,
-  SdkMessageForwarder,
 } from "./acp-sdk-bridge.types.ts";
 // The skill shapes live with the catalog; every other bridge file reads them through here.
 export type { AgyCommand } from "./acp-skills.types.ts";

@@ -74,10 +74,7 @@ function deliver(channel: Channel, command: Command): Dispatch {
   }
 }
 function attempt(channel: Channel, command: Command): Dispatch | Promise<Dispatch> {
-  const { journal, signal, tell } = channel;
-  if (signal.aborted) {
-    return "unavailable";
-  }
+  const { journal, tell } = channel;
   journal.write(command, { direction, phase: "attempt" });
   const failed = (reason: "handoff_closed" | "io_error"): "unavailable" => {
     journal.write(command, { direction, phase: "failure" });
@@ -102,6 +99,10 @@ function handoff(
   last?: Promise<void>,
 ): Dispatch | Promise<Dispatch> {
   const { adapter, signal } = channel;
+  // The connection is gone. Whoever still sends on it hears that nothing was handed over.
+  if (signal.aborted) {
+    return failed("handoff_closed");
+  }
   let waiting: Promise<void> | undefined;
   try {
     waiting = adapter.writable?.(command);

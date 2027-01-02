@@ -33,8 +33,13 @@ test("only the optional typed config error choice crosses the status boundary", 
       ...details,
     });
   }
+  // What else a request holds is neither refused nor passed on.
+  expect(decodeLine(status("more", { extra: secret }))).toEqual({
+    id: "more",
+    kind: "boundary",
+    intent: "mcp.status",
+  });
   for (const invalid of [
-    { extra: secret },
     { [desktopKeys.withConfigErrors]: secret },
     { [desktopKeys.withConfigErrors]: null },
   ]) {
@@ -63,7 +68,8 @@ test("catalog status projects tools and journals only the operation and optional
     // Before AGY is opened there is no profile to read a catalog from.
     Object.assign(s.wall, { profile: "" });
     expect(await s.bound.read(status("unavailable", {}))).toBe("separate_interface");
-    expect(await s.bound.read(status("bad", { extra: secret }))).toBe("invalid");
+    const bad = { extra: secret, [desktopKeys.withConfigErrors]: secret };
+    expect(await s.bound.read(status("bad", bad))).toBe("invalid");
     expect(
       await s.bound.read(JSON.stringify(controlRequest("other", "mcp_reconnect", { serverName: secret }))),
     ).toBe("unverified");

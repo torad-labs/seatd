@@ -128,4 +128,4 @@ interface CanUseToolMcpMetadata {
 }
 
 export type { CanUseToolMcpMetadata };
-export { DIRECT_MCP_PREFIX, directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };
+export { directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };

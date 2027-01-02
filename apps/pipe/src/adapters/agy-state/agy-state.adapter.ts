@@ -217,5 +217,5 @@ function agySummariesPath(home: string | undefined, resolvePath: ResolvePath): P
   return filesOf(home, resolvePath).path(SUMMARIES_DB);
 }
 
-export type { AgyState, CatalogToolFile, TranscriptSource, TranscriptWatch } from "./agy-state.types.ts";
+export type { AgyState, TranscriptSource, TranscriptWatch } from "./agy-state.types.ts";
 export { agySummariesPath, createAgyState };

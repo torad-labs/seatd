@@ -121,6 +121,6 @@ test("return the installed launch contract separately from the native version", 
   for (const value of [init, response.response]) {
     expect(value.claude_code_version).toBe("2.1.358");
     expect(value.provider_bridge).toBe("seatd");
-    expect(value.capabilities).toEqual([]);
+    expect(value.capabilities).toEqual(["ui_surface_v1"]);
   }
 });
